@@ -52,7 +52,7 @@ Entry points: `src/main.tsx` (providers), `src/App.tsx` (routes), `convex/schema
 - Stock: nonnegative balances; every change writes a `stockMovements` row with `balanceAfter`; never edit stock through product forms or create another stock pool. `needs_review` orders must not ship; `shipped`/`delivered` orders cannot be cancelled.
 - Cancel is not refund. Cancelling restocks once and sets `refundStatus: "manual_required"`; the Stripe refund is manual. Never mark money as refunded from order state, and never auto-retry an Oblio invoice (duplicate invoices).
 - Internal access uses `admin`, `seller`, `atelier` through the shared permission matrix. Enforce permissions and fair scope in the backend as well as route guards. Roles come only from the Clerk JWT; never from client-supplied metadata or `staffDirectory`.
-- Production payment is blocked in code (`convex/checkout.ts`, `src/pages/Checkout/Checkout.tsx`) until the shipping tariff exists. `CHECKOUT_ENABLED=true` alone does not enable sales. Do not bypass this silently; it is a launch-checklist item.
+- Production sales are enabled by `CHECKOUT_ENABLED=true` plus live Stripe keys once production is deployed; the shipping tariff must be saved in `/admin/shipping` first. Enabling checkout is a launch-checklist item and needs explicit approval.
 - TEST intentionally disables post-payment email and invoices (`convex/postPayment.ts`). Do not treat that as a bug and do not trigger real payments, invoices, emails, or shipments as a smoke test.
 - Do not run `convex/maintenance.ts` mutations or legacy seed/migration scripts (`--force`) against production.
 

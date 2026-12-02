@@ -1,3 +1,5 @@
+import { shortOrderNumber } from "./orderEmails.utils";
+
 type Address = {
   street: string;
   city: string;
@@ -48,7 +50,24 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
 const readJson = async (response: Response): Promise<unknown> => {
-  if (!response.ok) throw new Error("Oblio request rejected");
+  if (!response.ok) {
+    let statusMessage = "";
+    try {
+      const body: unknown = await response.json();
+      if (
+        isRecord(body) &&
+        typeof body.statusMessage === "string" &&
+        body.statusMessage.trim()
+      ) {
+        statusMessage = body.statusMessage.slice(0, 300);
+      }
+    } catch {
+      // Oblio did not return a JSON error body; keep the status only.
+    }
+    throw new Error(
+      `Oblio request rejected (${response.status})${statusMessage ? `: ${statusMessage}` : ""}`,
+    );
+  }
   try {
     return await response.json();
   } catch {
@@ -61,6 +80,7 @@ export const createOblioInvoice = async (
   apiEmail: string,
   apiSecret: string,
   cif: string,
+  seriesName: string,
 ): Promise<OblioInvoiceResponse> => {
   const tokenResult = await readJson(await fetch("https://www.oblio.eu/api/authorize/token", {
     method: "POST",
@@ -88,9 +108,14 @@ export const createOblioInvoice = async (
     phone: order.customer.phone,
     address: order.customer.billingAddress,
   };
+  const number = shortOrderNumber(order._id);
   const payload = {
     cif,
+    seriesName,
     idempotencyKey: order._id,
+    useStock: 0,
+    mentions: `Comanda #${number}`,
+    collect: { type: "Card", documentNumber: number },
     client: {
       cif: "",
       name: `${billing.firstName} ${billing.lastName}`,
@@ -113,7 +138,6 @@ export const createOblioInvoice = async (
         currency: "RON",
         vatIncluded: 1,
         quantity: item.quantity,
-        productType: "Produs",
       })),
       ...((order.shippingCost ?? 0) > 0
         ? [{
@@ -123,7 +147,7 @@ export const createOblioInvoice = async (
             currency: "RON",
             vatIncluded: 1,
             quantity: 1,
-            productType: "Produs",
+            productType: "Serviciu",
           }]
         : []),
     ],

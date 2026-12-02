@@ -16,6 +16,7 @@ let language = 'ro';
 let shippingData: ShippingFormData;
 let profilePrefill = false;
 let clerkSignedIn = false;
+let appEnv: string | undefined = 'test';
 const action = mock.fn<(args: unknown) => Promise<{ url: null }>>(async () => ({ url: null }));
 const saveProfile = mock.fn<(args: unknown) => Promise<void>>(async () => {});
 
@@ -39,6 +40,9 @@ mock.module('@clerk/clerk-react', { namedExports: {
   useAuth: () => ({ isLoaded: true, isSignedIn: clerkSignedIn }),
   useUser: () => ({ isLoaded: true, isSignedIn: clerkSignedIn, user: null }),
   useSignUp: () => ({ isLoaded: true, signUp: null, setActive: async () => {} }),
+} });
+mock.module('../../src/utils/environment.utils.ts', { namedExports: {
+  getAppEnvironment: () => appEnv,
 } });
 mock.module('../../src/context/CartContext.tsx', { namedExports: {
   useCart: () => ({
@@ -80,6 +84,7 @@ beforeEach(() => {
   queryRequests = {};
   profilePrefill = false;
   clerkSignedIn = false;
+  appEnv = 'test';
   action.mock.resetCalls();
   saveProfile.mock.resetCalls();
   const address = { street: 'Street 1', city: 'Sibiu', county: 'Sibiu', postalCode: '550000', country: 'România' };
@@ -198,6 +203,24 @@ test('Checkout sends phone and separate billing address and clearly marks TEST t
     assert.equal(sent.customer.phone, shippingData.phone);
     assert.equal(sent.customer.billingAddress.street, 'Billing 2');
     assert.equal(clearCalls, 0);
+  } finally {
+    globalThis.alert = previousAlert;
+  }
+});
+
+test('Checkout in production shows no tariff-pending notice and enables payment', async () => {
+  appEnv = 'production';
+  const previousAlert = globalThis.alert;
+  globalThis.alert = () => {};
+  try {
+    render(<MemoryRouter><Checkout /></MemoryRouter>);
+    assert.equal(screen.queryByRole('status'), null);
+    assert.equal(document.getElementById('shipping-tariff-notice'), null);
+    const button = screen.getByRole('button', { name: 'Plătește cu cardul' }) as HTMLButtonElement;
+    assert.equal(button.disabled, false);
+    assert.equal(button.getAttribute('aria-describedby'), null);
+    fireEvent.click(button);
+    await waitFor(() => assert.equal(action.mock.callCount(), 1));
   } finally {
     globalThis.alert = previousAlert;
   }

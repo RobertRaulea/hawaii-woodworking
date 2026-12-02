@@ -199,11 +199,6 @@ const sameAddress = (a: Address, b: Address): boolean =>
 export const Shipping: React.FC = () => {
  const { t, i18n } = useTranslation();
  const language = i18n.resolvedLanguage?.split('-')[0] ?? i18n.language?.split('-')[0];
- const shippingNotice = {
- ro: 'Livrăm doar în România. Costul transportului nu este încă stabilit; plata reală este indisponibilă până la configurarea tarifului.',
- en: 'Delivery is available only in Romania. The shipping tariff is not yet confirmed; real payments are unavailable until it is configured.',
- de: 'Die Lieferung ist nur innerhalb Rumäniens möglich. Die Versandkosten stehen noch nicht fest; echte Zahlungen sind bis zur Festlegung nicht verfügbar.',
- };
  const shippingRateNotice = {
  ro: { rate: 'Transport', free: 'Transport gratuit pentru comenzi peste' },
  en: { rate: 'Shipping', free: 'Free shipping on orders over' },
@@ -221,7 +216,6 @@ export const Shipping: React.FC = () => {
  const { state: cartState } = useCart();
  const { customer, isLoading: isProfileLoading } = useCustomerProfile();
  const { settings: shippingSettings } = useShippingSettings();
- const isProductionEnv = import.meta.env?.VITE_APP_ENV === 'production';
  const { isSignedIn } = useAuth();
  const { user, isLoaded: isUserLoaded } = useUser();
  const { signUp, isLoaded: isSignUpLoaded, setActive } = useSignUp();
@@ -685,9 +679,7 @@ export const Shipping: React.FC = () => {
  }}
  />
  <p className="text-sm text-stone-600 dark:text-stone-300" role="status">
- {isProductionEnv
- ? t('shipping.tariffPendingNotice', { defaultValue: shippingNotice[language === 'en' || language === 'de' ? language : 'ro'] })
- : `${t('shipping.flatRate', { defaultValue: shippingRateNotice.rate })}: ${(shippingSettings.flatRateCents / 100).toFixed(2)} RON` +
+ {`${t('shipping.flatRate', { defaultValue: shippingRateNotice.rate })}: ${(shippingSettings.flatRateCents / 100).toFixed(2)} RON` +
  (shippingSettings.freeShippingThresholdCents !== undefined
  ? ` · ${t('shipping.freeOver', { defaultValue: shippingRateNotice.free })} ${(shippingSettings.freeShippingThresholdCents / 100).toFixed(2)} RON`
  : '')}

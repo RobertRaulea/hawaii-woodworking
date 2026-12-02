@@ -33,7 +33,7 @@ mock.module('resend', { namedExports: {
 const { createCheckoutSession } = await import('../convex/checkout.ts');
 const { handlePostPayment } = await import('../convex/postPayment.ts');
 
-const keys = ['APP_ENV', 'CONVEX_CLOUD_URL', 'CLERK_JWT_ISSUER_DOMAIN', 'SITE_URL', 'CHECKOUT_ENABLED', 'STRIPE_SECRET_KEY', 'OBLIO_API_EMAIL', 'OBLIO_API_SECRET', 'OBLIO_API_CIF', 'RESEND_API_KEY', 'ADMIN_EMAIL'];
+const keys = ['APP_ENV', 'CONVEX_CLOUD_URL', 'CLERK_JWT_ISSUER_DOMAIN', 'SITE_URL', 'CHECKOUT_ENABLED', 'STRIPE_SECRET_KEY', 'OBLIO_API_EMAIL', 'OBLIO_API_SECRET', 'OBLIO_API_CIF', 'OBLIO_SERIES_NAME', 'RESEND_API_KEY', 'ADMIN_EMAIL'];
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 const originalFetch = globalThis.fetch;
 const setEnvironment = (name) => {
@@ -47,6 +47,7 @@ const setEnvironment = (name) => {
     OBLIO_API_EMAIL: 'oauth@example.test',
     OBLIO_API_SECRET: 'fixture-secret',
     OBLIO_API_CIF: 'fixture-cif',
+    OBLIO_SERIES_NAME: 'HW',
     RESEND_API_KEY: 'fixture-resend',
     ADMIN_EMAIL: 'admin@example.test',
   });
@@ -100,13 +101,22 @@ const checkoutContext = () => {
   };
 };
 
-test('production tariff guard prevents all business and Stripe side effects', async () => {
+test('production checkout stays disabled while CHECKOUT_ENABLED is not true, with no side effects', async () => {
   setEnvironment('production');
+  process.env.CHECKOUT_ENABLED = 'false';
   const noEffects = new Proxy({}, { get: () => { throw new Error('Unexpected business side effect'); } });
-  await assert.rejects(createCheckoutSession._handler(noEffects, args()), {
-    data: 'Costul transportului nu este încă stabilit. Plata este indisponibilă până la configurarea tarifului.',
-  });
+  await assert.rejects(createCheckoutSession._handler(noEffects, args()), /^Error: Checkout is disabled\.$/);
   assert.deepEqual(stripeCalls, []);
+});
+
+test('production checkout with live-mode configuration creates a Stripe session', async () => {
+  setEnvironment('production');
+  const { ctx, mutations } = checkoutContext();
+  const result = await createCheckoutSession._handler(ctx, args());
+  assert.equal(result.url, 'https://checkout.stripe.test/session');
+  const session = stripeCalls.find(([name]) => name === 'session')[1];
+  assert.equal(session.success_url, 'https://www.hawaiiproducts.ro/thank-you?session_id={CHECKOUT_SESSION_ID}');
+  assert.ok(mutations.some(([name]) => name === 'orders:createPendingOrder'));
 });
 
 test('unsupported shipping country and invalid phone reject before any writes or Stripe requests', async () => {
@@ -195,7 +205,7 @@ const mockOblio = (result = invoiceResponse(), token = { access_token: 'fixture-
 
 test('Oblio uses form OAuth then Bearer invoice, numeric 200, billing snapshot, real phone/country and non-VAT products', async () => {
   const calls = mockOblio();
-  assert.deepEqual(await createOblioInvoice(order(), 'email+client@example.test', 'secret&value', 'cif'), {
+  assert.deepEqual(await createOblioInvoice({ ...order(), shippingCost: 25 }, 'email+client@example.test', 'secret&value', 'cif', 'HW'), {
     seriesName: 'HW', number: '42', link: 'https://www.oblio.eu/invoice/42',
   });
   assert.equal(calls.length, 2);
@@ -209,6 +219,13 @@ test('Oblio uses form OAuth then Bearer invoice, numeric 200, billing snapshot, 
   assert.equal(calls[1][1].headers.Authorization, 'Bearer fixture-access-token');
   const payload = JSON.parse(calls[1][1].body);
   assert.equal(payload.idempotencyKey, 'order-1');
+  assert.equal(payload.seriesName, 'HW');
+  assert.equal(payload.useStock, 0);
+  assert.equal(payload.mentions, 'Comanda #ORDER-1');
+  assert.deepEqual(payload.collect, { type: 'Card', documentNumber: 'ORDER-1' });
+  assert.equal('productType' in payload.products[0], false);
+  assert.equal(payload.products[1].name, 'Transport');
+  assert.equal(payload.products[1].productType, 'Serviciu');
   assert.equal(payload.client.name, 'Invoice Snapshot');
   assert.equal(payload.client.address, 'Invoice snapshot');
   assert.equal(payload.client.country, 'Germany');
@@ -217,7 +234,7 @@ test('Oblio uses form OAuth then Bearer invoice, numeric 200, billing snapshot, 
   assert.equal(payload.products[0].vatIncluded, 1);
   assert.equal('vatName' in payload.products[0], false);
   assert.equal('vatPercentage' in payload.products[0], false);
-  await createOblioInvoice(order(), 'email', 'secret', 'cif');
+  await createOblioInvoice(order(), 'email', 'secret', 'cif', 'HW');
   assert.equal(calls.length, 4, 'each invocation obtains a fresh token');
 });
 
@@ -248,7 +265,7 @@ test('legacy fiscal fallback uses billing, never mutable shipping', async () => 
   const legacy = order();
   delete legacy.billing;
   delete legacy.shipping;
-  await createOblioInvoice(legacy, 'email', 'secret', 'cif');
+  await createOblioInvoice(legacy, 'email', 'secret', 'cif', 'HW');
   const payload = JSON.parse(calls[1][1].body);
   assert.equal(payload.client.address, 'Billing 2');
   assert.equal(payload.client.country, 'Germany');
@@ -258,12 +275,12 @@ test('legacy fiscal fallback uses billing, never mutable shipping', async () => 
 test('Oblio rejects malformed auth and invoice responses without leaking bodies or retrying', async () => {
   for (const token of [{ access_token: '' }, { access_token: 'secret', token_type: 'Basic' }, { access_token: 'secret\nbad', token_type: 'Bearer' }]) {
     const calls = mockOblio(invoiceResponse(), token);
-    await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif'), /^Error: Invalid Oblio authorization response$/);
+    await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif', 'HW'), /^Error: Invalid Oblio authorization response$/);
     assert.equal(calls.length, 1);
   }
   for (const result of [invoiceResponse(400), invoiceResponse('success'), { status: 200, data: {} }, { status: 200, data: { ...invoiceResponse().data, link: 'javascript:alert(1)' } }]) {
     const calls = mockOblio(result);
-    await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif'), /Invalid Oblio invoice/);
+    await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif', 'HW'), /Invalid Oblio invoice/);
     assert.equal(calls.length, 2);
   }
   let calls = 0;
@@ -271,8 +288,16 @@ test('Oblio rejects malformed auth and invoice responses without leaking bodies 
     calls++;
     return new Response('private customer and token', { status: 400 });
   };
-  await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif'), /^Error: Oblio request rejected$/);
+  await assert.rejects(createOblioInvoice(order(), 'email', 'secret', 'cif', 'HW'), /^Error: Oblio request rejected \(400\)$/);
   assert.equal(calls, 1);
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ statusMessage: 'Seria nu exista' }),
+    { status: 400, headers: { 'Content-Type': 'application/json' } },
+  );
+  await assert.rejects(
+    createOblioInvoice(order(), 'email', 'secret', 'cif', 'HW'),
+    /^Error: Oblio request rejected \(400\): Seria nu exista$/,
+  );
 });
 
 test('post-payment TEST without Resend credentials returns without touching the context', async () => {
@@ -367,7 +392,10 @@ test('production COD post-payment never calls Oblio and shows no invoice block',
 test('ambiguous invoice failures are sanitized, admin-visible and never blindly retried', async () => {
   setEnvironment('production');
   let calls = 0;
-  globalThis.fetch = async () => { calls++; throw new Error('secret-token customer-private'); };
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response('secret-token customer-private', { status: 400 });
+  };
   const errors = [];
   const log = mock.method(console, 'error', (...args) => { errors.push(args.join(' ')); });
   try {
@@ -379,6 +407,39 @@ test('ambiguous invoice failures are sanitized, admin-visible and never blindly 
     assert.equal(emails[1].html.includes('Descarcă factura'), false);
     assert.equal(errors.join().includes('secret-token'), false);
     assert.equal(errors.join().includes('customer-private'), false);
+  } finally {
+    log.mock.restore();
+  }
+});
+
+test('production post-payment without OBLIO_SERIES_NAME fails like other missing Oblio credentials', async () => {
+  setEnvironment('production');
+  delete process.env.OBLIO_SERIES_NAME;
+  const blocked = new Proxy({}, { get: () => { throw new Error('Unexpected automation'); } });
+  await assert.rejects(handlePostPayment._handler(blocked, { orderId: 'order-1' }), /^Error: Missing Oblio API credentials$/);
+  assert.equal(emails.length, 0);
+});
+
+test('Oblio 400 statusMessage reaches the log, customer email still sent without invoice button', async () => {
+  setEnvironment('production');
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return calls === 1
+      ? new Response(JSON.stringify({ access_token: 'fixture-access-token', token_type: 'Bearer' }), { status: 200 })
+      : new Response(JSON.stringify({ statusMessage: 'Seria HW nu exista' }), { status: 400 });
+  };
+  const errors = [];
+  const log = mock.method(console, 'error', (...args) => { errors.push(args.join(' ')); });
+  try {
+    await handlePostPayment._handler({ runMutation: async () => order() }, { orderId: 'order-1' });
+    assert.equal(calls, 2);
+    assert.equal(emails.length, 2);
+    assert.ok(emails[1].html.includes('Factura îți va fi trimisă separat'));
+    assert.equal(emails[1].html.includes('Descarcă factura'), false);
+    assert.ok(errors.join().includes('Seria HW nu exista'));
+    assert.ok(errors.join().includes('Oblio request rejected (400)'));
+    assert.equal(errors.join().includes('fixture-access-token'), false);
   } finally {
     log.mock.restore();
   }
