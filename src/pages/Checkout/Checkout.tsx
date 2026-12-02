@@ -14,6 +14,7 @@ import { useShipping } from '../../context/ShippingContext';
 import { useShippingSettings } from '../../hooks/useShippingSettings';
 import { computeOrderTotals, codAllowed } from '../../../shared/shipping';
 import { getAnalyticsContext, trackAnalytics } from '../../utils/analytics.utils';
+import { getAppEnvironment } from '../../utils/environment.utils';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { Card } from '@/components/ui/card';
@@ -23,7 +24,6 @@ export const Checkout: React.FC = () => {
  const language = i18n.resolvedLanguage?.split('-')[0] ?? i18n.language?.split('-')[0];
  const copy = {
  ro: {
- tariff: 'Costul transportului nu este încă stabilit. Plata este indisponibilă până la configurarea tarifului.',
  test: 'TEST: plată simulată doar pentru produse. Tariful transportului nu este încă stabilit; nu se încasează bani și nu se livrează produse.',
  country: 'Livrăm doar în România. Corectează țara adresei de livrare.',
  edit: 'Corectează datele de livrare',
@@ -46,7 +46,6 @@ export const Checkout: React.FC = () => {
  codError: 'Nu am putut plasa comanda. Te rugăm să încerci din nou.',
  },
  en: {
- tariff: 'The shipping tariff is not yet confirmed. Payment is unavailable until the tariff is configured.',
  test: 'TEST: simulated product-only payment. Shipping tariff pending; no money is collected and no products are shipped.',
  country: 'Delivery is available only in Romania. Please correct the shipping country.',
  edit: 'Correct shipping details',
@@ -69,7 +68,6 @@ export const Checkout: React.FC = () => {
  codError: 'We could not place the order. Please try again.',
  },
  de: {
- tariff: 'Die Versandkosten stehen noch nicht fest. Zahlungen sind bis zur Festlegung des Tarifs nicht verfügbar.',
  test: 'TEST: simulierte Zahlung nur für Produkte. Versandkosten noch offen; es wird kein Geld eingezogen und nichts versendet.',
  country: 'Die Lieferung ist nur innerhalb Rumäniens möglich. Bitte korrigiere das Lieferland.',
  edit: 'Lieferdaten korrigieren',
@@ -94,7 +92,7 @@ export const Checkout: React.FC = () => {
  }[language === 'en' || language === 'de' ? language : 'ro'];
  const { state } = useCart();
  const { shippingData } = useShipping();
- const productionPaymentBlocked = import.meta.env?.VITE_APP_ENV === 'production';
+ const isProductionEnv = getAppEnvironment() === 'production';
  const shippingCountry = shippingData?.shippingAddress.country.trim().normalize('NFC').toLowerCase();
  const countryValid = shippingCountry === 'romania' || shippingCountry === 'românia' || shippingCountry === 'ro';
  const navigate = useNavigate();
@@ -134,7 +132,7 @@ export const Checkout: React.FC = () => {
  subtotalCents >= shippingSettings.freeShippingThresholdCents;
 
  const handleCheckout = async () => {
- if (!shippingData || !authReady || productionPaymentBlocked || !countryValid) return;
+ if (!shippingData || !authReady || !countryValid) return;
  setLoading(true);
 
  try {
@@ -202,7 +200,7 @@ export const Checkout: React.FC = () => {
  };
 
  const handleCodOrder = async () => {
- if (!shippingData || !authReady || productionPaymentBlocked || !countryValid || !codEligible) return;
+ if (!shippingData || !authReady || !countryValid || !codEligible) return;
  codRequestId.current ??= crypto.randomUUID();
  const requestId = codRequestId.current;
  setLoading(true);
@@ -284,9 +282,11 @@ export const Checkout: React.FC = () => {
  </div>
  </div>
  </Card>
+ {!isProductionEnv && (
  <p id="shipping-tariff-notice" role="status" className="mt-6 text-sm text-stone-600 dark:text-stone-300">
- {t(productionPaymentBlocked ? 'checkout.tariffPending' : 'checkout.testTariffPending', { defaultValue: productionPaymentBlocked ? copy.tariff : copy.test })}
+ {t('checkout.testTariffPending', { defaultValue: copy.test })}
  </p>
+ )}
  {!countryValid && shippingData && (
  <FieldError  className="mt-4 text-red-600 dark:text-red-400">
  {t('checkout.romaniaOnly', { defaultValue: copy.country })}{' '}
@@ -335,10 +335,9 @@ export const Checkout: React.FC = () => {
  !authReady ||
  !shippingData ||
  !countryValid ||
- productionPaymentBlocked ||
  (paymentMethod === 'cod' && !codEligible)
  }
- aria-describedby="shipping-tariff-notice"
+ aria-describedby={isProductionEnv ? undefined : 'shipping-tariff-notice'}
  onClick={paymentMethod === 'cod' ? handleCodOrder : handleCheckout}
  className="mt-8 h-auto w-full rounded-md bg-stone-900 px-6 py-3.5 text-sm font-medium tracking-wide text-white transition-all duration-200 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white disabled:opacity-50"
  >

@@ -178,16 +178,17 @@ export const handlePostPayment = internalAction({
       throw new Error("Missing Resend API credentials or admin email");
     }
 
-    let oblioCredentials: { apiEmail: string; apiSecret: string; cif: string } | null = null;
+    let oblioCredentials: { apiEmail: string; apiSecret: string; cif: string; seriesName: string } | null = null;
     if (!isTest) {
       const apiEmail = process.env.OBLIO_API_EMAIL;
       const apiSecret = process.env.OBLIO_API_SECRET;
       const cif = process.env.OBLIO_API_CIF;
-      if (!apiEmail || !apiSecret || !cif) {
+      const seriesName = process.env.OBLIO_SERIES_NAME;
+      if (!apiEmail || !apiSecret || !cif || !seriesName) {
         console.error("Missing Oblio API credentials");
         throw new Error("Missing Oblio API credentials");
       }
-      oblioCredentials = { apiEmail, apiSecret, cif };
+      oblioCredentials = { apiEmail, apiSecret, cif, seriesName };
     }
 
     const order = await ctx.runMutation(internal.orders.getOrderWithCustomer, {
@@ -221,7 +222,8 @@ export const handlePostPayment = internalAction({
             order,
             oblioCredentials.apiEmail,
             oblioCredentials.apiSecret,
-            oblioCredentials.cif
+            oblioCredentials.cif,
+            oblioCredentials.seriesName
           );
           const invoiceId = `${oblioInvoice.seriesName}-${oblioInvoice.number}`;
           const invoicePdfUrl = oblioInvoice.link;
@@ -232,9 +234,12 @@ export const handlePostPayment = internalAction({
             invoicePdfUrl,
           });
           invoice = { kind: "link", number: invoiceId, url: invoicePdfUrl };
-        } catch {
+        } catch (error) {
           invoice = { kind: "failed" };
-          console.error("Oblio invoice creation failed; manual verification required before retry");
+          console.error(
+            "Oblio invoice creation failed; manual verification required before retry",
+            error instanceof Error ? error.message : "unknown error",
+          );
         }
       }
     }

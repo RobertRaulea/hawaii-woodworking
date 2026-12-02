@@ -67,7 +67,7 @@ test('insufficient stock rejects and leaves nothing', async () => {
   assert.equal(db.all('orders').length, 0);
 });
 
-test('cod disabled and production gate reject', async () => {
+test('cod disabled rejects; production places the order once enabled', async () => {
   const db = fixture(); // default admin identity for the settings write
   await db.run(updateSettings, { flatRateCents: 2500, codEnabled: false, codFeeCents: 0 });
   db.identity(null);
@@ -76,7 +76,26 @@ test('cod disabled and production gate reject', async () => {
   process.env.CONVEX_CLOUD_URL = 'https://upbeat-lyrebird-218.convex.cloud';
   process.env.CLERK_JWT_ISSUER_DOMAIN = 'https://clerk.hawaiiproducts.ro';
   process.env.SITE_URL = 'https://www.hawaiiproducts.ro';
-  await assert.rejects(db.run(placeCodOrder, args()), /transportului/);
+  db.identity({ subject: 'seller-1', role: 'admin' });
+  await db.run(updateSettings, { flatRateCents: 2500, codEnabled: true, codFeeCents: 0 });
+  db.identity(null);
+  const { orderId } = await db.run(placeCodOrder, args({ requestId: 'codreq-000000000099' }));
+  const order = await db.ctx.db.get(orderId);
+  assert.equal(order.paymentMethod, 'cod');
+  assert.equal(order.status, 'pending');
+});
+
+test('production COD without CHECKOUT_ENABLED rejects with no order or stock side effects', async () => {
+  const db = fixture();
+  db.identity(null);
+  process.env.APP_ENV = 'production';
+  process.env.CONVEX_CLOUD_URL = 'https://upbeat-lyrebird-218.convex.cloud';
+  process.env.CLERK_JWT_ISSUER_DOMAIN = 'https://clerk.hawaiiproducts.ro';
+  process.env.SITE_URL = 'https://www.hawaiiproducts.ro';
+  delete process.env.CHECKOUT_ENABLED;
+  await assert.rejects(db.run(placeCodOrder, args()), /temporar indisponibile/);
+  assert.equal(db.all('orders').length, 0);
+  assert.equal(db.all('stockMovements').length, 0);
 });
 
 test('non-RO country rejected', async () => {

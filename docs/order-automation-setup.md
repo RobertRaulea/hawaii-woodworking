@@ -37,8 +37,10 @@ When a customer completes a payment via Stripe, the system automatically:
    - Your company CIF
 5. Ensure your Oblio account has:
    - Company details configured (CUI, address, etc.)
-   - Default VAT rate set (19% for most products in Romania)
+   - Company configured as non-VAT payer (confirm with the accountant)
    - Invoice series configured
+
+e-Factura (SPV) upload is done manually from Oblio.
 
 ### Step 3: Configure Convex Environment Variables
 
@@ -52,6 +54,7 @@ Go to your Convex dashboard → **Settings** → **Environment Variables** and a
 | `OBLIO_API_EMAIL` | Oblio API email | `your_api_email@example.com` |
 | `OBLIO_API_SECRET` | Oblio API secret | `your_api_secret_token` |
 | `OBLIO_API_CIF` | Your company CIF | `RO12345678` |
+| `OBLIO_SERIES_NAME` | Invoice series name from Oblio > Setari > Serii documente | `HW` |
 
 **Important:** `RESEND_FROM_EMAIL` must be from a domain you've verified in Resend.
 

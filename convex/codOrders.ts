@@ -1,6 +1,5 @@
 import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
-import { readEnvironment } from "./lib/environment";
 import { enforceRateLimit } from "./lib/rateLimit";
 import {
   checkoutSnapshot,
@@ -42,10 +41,8 @@ export const placeCodOrder = mutation({
     analytics: v.optional(analyticsContextValidator),
   },
   handler: async (ctx, args) => {
-    if (readEnvironment().name === "production") {
-      throw new ConvexError(
-        "Costul transportului nu este încă stabilit. Plata este indisponibilă până la configurarea tarifului.",
-      );
+    if (process.env.CHECKOUT_ENABLED !== "true") {
+      throw new ConvexError("Comenzile sunt temporar indisponibile.");
     }
     if (!requestIdIsValid(args.requestId)) {
       throw new ConvexError("Identificator de operațiune invalid.");

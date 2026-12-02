@@ -32,6 +32,7 @@ RESEND_FROM_EMAIL=noreply@yourdomain.ro
 OBLIO_API_EMAIL=your_api_email@example.com
 OBLIO_API_SECRET=your_api_secret_token
 OBLIO_API_CIF=RO12345678
+OBLIO_SERIES_NAME=HW
 ```
 
 ### 4. Publish the approved backend

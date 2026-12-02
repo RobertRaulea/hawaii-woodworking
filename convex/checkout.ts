@@ -88,9 +88,6 @@ export const createCheckoutSession = action({
   ): Promise<CheckoutResponse> => {
     const paymentEnvironment = requirePaymentEnvironment();
     const safeOrigin = resolveCheckoutOrigin(origin);
-    if (paymentEnvironment.name === 'production') {
-      throw new ConvexError('Costul transportului nu este încă stabilit. Plata este indisponibilă până la configurarea tarifului.');
-    }
     const country = customer.shippingAddress.country.trim().normalize('NFC').toLowerCase();
     if (country !== 'romania' && country !== 'românia' && country !== 'ro') {
       throw new ConvexError('Livrarea este disponibilă doar în România. Corectează țara adresei de livrare.');
