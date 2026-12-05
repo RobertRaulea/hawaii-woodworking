@@ -33,3 +33,7 @@ Entry format: `YYYY-MM-DD — Decision. Why. (Status: confirmed | to confirm | d
 
 - Analytics: PostHog EU opt-in reporting lives in the external PostHog dashboard, not in admin. The consent gate in code stays mandatory. Revisit only right before or during the production launch.
 - SEO: existing SEO work stands; any further SEO or ad decisions wait until launch time.
+
+## Confirmed by Robert (2026-12-04)
+
+- 2026-12-04 — Product sizes (variants) are built now, before launch, as an explicit exception to the "MVP only" rule. Each size is a separate product with its own price, stock, SKU and optional own images, linked to its siblings by a variant group. The storefront shows the group as one product with a size selector and a slot-machine price animation. The price per size is edited from admin. Stock, POS, transfers and orders stay per product and are unchanged. The model accepts more option types later (for example wood type). (Status: confirmed)

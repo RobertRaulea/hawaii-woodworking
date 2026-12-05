@@ -34,6 +34,9 @@ export const useProducts = () => {
  description_de: product.description_de,
  seoTitle: product.seoTitle,
  seoDescription: product.seoDescription,
+ variantGroupId: product.variantGroupId,
+ variantOptions: product.variantOptions,
+ variantPosition: product.variantPosition,
  }));
  }, [data]);
 

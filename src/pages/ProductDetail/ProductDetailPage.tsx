@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronRight,
@@ -25,6 +25,7 @@ import { useTranslatedProduct, useTranslatedProducts } from '../../hooks/useTran
 import { SEO } from '../../components/SEO/SEO';
 import { ProductGallery } from '../../components/ProductGallery';
 import { ProductCard } from '../../components/ProductCard';
+import { SlotPrice } from '../../components/SlotPrice';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,19 @@ import {
 } from '../../utils/analytics.utils';
 import { flyToCart } from '../../utils/flyToCart.utils';
 import { buildProductSeo } from '../../../shared/seo/seo.utils';
+import {
+  groupStorefrontProducts,
+  stripVariantSuffix,
+  variantSizeLabel,
+} from '../../../shared/productVariants.utils';
+import type { Product } from '../../types/product.types';
+
+const storefrontProductStock = {
+  getStock: (product: Product) => product.stock,
+  setStock: (entry: Product, stock: number | undefined) => {
+    entry.stock = stock;
+  },
+};
 
 export const ProductDetailPage: React.FC = () => {
   const { productId } = useParams<{ productId: string }>();
@@ -50,14 +64,36 @@ export const ProductDetailPage: React.FC = () => {
     api.products.getById,
     productId ? { id: productId as Id<'products'> } : 'skip'
   );
-  const product = useTranslatedProduct(rawProduct);
+  const translatedProduct = useTranslatedProduct(rawProduct);
+  const translatedVariants = useTranslatedProducts(rawProduct?.variants ?? []);
+  const variants = translatedVariants.length > 1 ? translatedVariants : [];
   const loading = rawProduct === undefined;
 
   const { products: allProducts } = useProducts();
   const translatedProducts = useTranslatedProducts(allProducts);
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedVariantId = searchParams.get('varianta');
+  const product =
+    variants.find((variant) => variant._id === requestedVariantId) ??
+    variants.find((variant) => variant._id === productId) ??
+    variants[0] ??
+    translatedProduct;
+
   const [quantity, setQuantity] = useState(1);
-  useEffect(() => setQuantity(1), [productId]);
+  const selectedVariantId = product?._id;
+  useEffect(() => setQuantity(1), [productId, selectedVariantId]);
+
+  const selectVariant = (variantId: string) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set('varianta', variantId);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const analyticsStatus = useSyncExternalStore(subscribeAnalytics, getAnalyticsStatus);
   const viewedKeyRef = useRef<string | null>(null);
@@ -81,7 +117,12 @@ export const ProductDetailPage: React.FC = () => {
 
   const relatedProducts = useMemo(() => {
     if (!product) return [];
-    const others = translatedProducts.filter(p => p.id !== product._id);
+    const grouped = groupStorefrontProducts(translatedProducts, storefrontProductStock);
+    const others = grouped.filter(
+      p =>
+        p.id !== product._id &&
+        (product.variantGroupId == null || p.variantGroupId !== product.variantGroupId),
+    );
     const sameCategory = product.category
       ? others.filter(p => p.category === product.category)
       : [];
@@ -223,6 +264,17 @@ export const ProductDetailPage: React.FC = () => {
   ];
 
   const productSeo = buildProductSeo(product, SITE_URL, language);
+  const canonicalPath =
+    variants.length > 1
+      ? `/product/${variants[0]._id}`
+      : productSeo.canonicalPath;
+
+  const hasVariants = variants.length > 1;
+  const displayName = hasVariants
+    ? stripVariantSuffix(product.name, product.variantOptions)
+    : product.name;
+  const variantIsOutOfStock = (variant: (typeof variants)[number]) =>
+    (variant.trackStock ?? true) && (variant.availableStock ?? 0) <= 0;
 
   const benefits = [
     { icon: Hammer, label: t('product.benefitHandcrafted') },
@@ -240,7 +292,7 @@ export const ProductDetailPage: React.FC = () => {
         image={productSeo.image}
         type="product"
         schema={productSeo.schema}
-        canonicalPath={productSeo.canonicalPath}
+        canonicalPath={canonicalPath}
       />
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
         {/* Breadcrumb */}
@@ -287,14 +339,14 @@ export const ProductDetailPage: React.FC = () => {
               aria-current="page"
               className="max-w-[12rem] truncate font-medium text-stone-900 dark:text-stone-100 sm:max-w-xs"
             >
-              {product.name}
+              {displayName}
             </li>
           </ol>
         </nav>
 
         {/* Gallery + buy panel */}
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-14">
-          <ProductGallery images={productImages} alt={product.name} />
+          <ProductGallery images={productImages} alt={displayName} />
 
           <div className="flex flex-col">
             <div className="flex items-start justify-between gap-4">
@@ -312,7 +364,7 @@ export const ProductDetailPage: React.FC = () => {
             </div>
 
             <h1 className="mt-2 font-serif text-2xl font-medium leading-tight text-foreground sm:text-3xl">
-              {product.name}
+              {displayName}
             </h1>
 
             {isTrackingStock && (
@@ -338,8 +390,46 @@ export const ProductDetailPage: React.FC = () => {
 
             {/* Buy box */}
             <div className="mt-6 rounded-xl border border-border bg-card p-5 sm:p-6">
+              {hasVariants && (
+                <fieldset className="mb-4">
+                  <legend className="text-sm font-medium text-foreground">
+                    {t('product.sizeLabel')}
+                  </legend>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {variants.map((variant) => {
+                      const outOfStock = variantIsOutOfStock(variant);
+                      return (
+                        <label key={variant._id} className="cursor-pointer">
+                          <input
+                            type="radio"
+                            name="varianta"
+                            value={variant._id}
+                            checked={variant._id === product._id}
+                            onChange={() => selectVariant(variant._id)}
+                            className="peer sr-only"
+                          />
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors peer-checked:border-stone-900 peer-checked:bg-stone-900 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-amber-500 peer-focus-visible:ring-offset-2 dark:peer-checked:border-stone-100 dark:peer-checked:bg-stone-100 dark:peer-checked:text-stone-900 dark:peer-focus-visible:ring-offset-stone-950 ${
+                              outOfStock
+                                ? 'border-stone-200 text-stone-400 dark:border-stone-700 dark:text-stone-500'
+                                : 'border-stone-300 text-stone-700 hover:border-stone-500 dark:border-stone-600 dark:text-stone-200 dark:hover:border-stone-400'
+                            }`}
+                          >
+                            {variantSizeLabel(variant) ?? variant.name}
+                            {outOfStock && (
+                              <span className="text-xs font-normal text-red-500 peer-checked:text-red-200 dark:text-red-400">
+                                · {t('product.outOfStock')}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
               <p className="text-3xl font-semibold tracking-tight text-foreground">
-                {product.price.toFixed(2)}{' '}
+                <SlotPrice value={product.price} />{' '}
                 <span className="text-lg font-normal text-muted-foreground">RON</span>
               </p>
 
@@ -494,6 +584,7 @@ export const ProductDetailPage: React.FC = () => {
                       stock={related.stock}
                       lowStockThreshold={related.lowStockThreshold}
                       trackStock={related.trackStock}
+                      variantCount={related.variantCount}
                     />
                   </div>
                 ))}
@@ -513,6 +604,7 @@ export const ProductDetailPage: React.FC = () => {
                   stock={related.stock}
                   lowStockThreshold={related.lowStockThreshold}
                   trackStock={related.trackStock}
+                  variantCount={related.variantCount}
                 />
               ))}
             </div>

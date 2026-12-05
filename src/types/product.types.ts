@@ -19,4 +19,8 @@ export interface Product {
  description_de?: string;
  seoTitle?: string;
  seoDescription?: string;
+ variantGroupId?: string;
+ variantOptions?: { key: 'size'; value: string }[];
+ variantPosition?: number;
+ variantCount?: number;
 }

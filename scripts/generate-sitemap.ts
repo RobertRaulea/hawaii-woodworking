@@ -6,6 +6,7 @@ import { validateFrontendEnvironment } from '../shared/environment';
 import type { EnvironmentVariables } from '../shared/environment';
 import { escapeHtml } from '../shared/seo/seo.utils';
 import type { SeoProduct } from '../shared/seo/seo.types';
+import { groupStorefrontProducts } from '../shared/productVariants.utils';
 import { assertSafeProductId, writeStaticPages } from './prerender';
 
 export const writeSearchFiles = async (variables: EnvironmentVariables, outputDirectory: string) => {
@@ -19,7 +20,15 @@ export const writeSearchFiles = async (variables: EnvironmentVariables, outputDi
   let catalogProducts: SeoProduct[] = [];
   if (environment.name === 'production') {
     const convex = new ConvexHttpClient(environment.convexUrl);
-    const products = await convex.query(api.products.getAll, {});
+    const products = groupStorefrontProducts(
+      await convex.query(api.products.getAll, {}),
+      {
+        getStock: (product) => product.availableStock,
+        setStock: (entry, stock) => {
+          entry.availableStock = stock;
+        },
+      },
+    );
     products.forEach((product) => assertSafeProductId(product._id));
     catalogProducts = products;
     paths.push(...products.map((product) => `/product/${product._id}`));

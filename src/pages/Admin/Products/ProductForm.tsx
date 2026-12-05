@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { OptionSelect } from '../../../components/OptionSelect';
 import { Textarea } from '@/components/ui/textarea';
+import { toast } from '@/components/ui/sonner';
 import { compressImages } from '../../../utils/imageCompression.utils';
 import { SITE_URL } from '../../../constants/site.constants';
 import {
@@ -60,12 +61,28 @@ export const ProductForm: React.FC = () => {
  const createProduct = useMutation(api.products.createProduct);
  const updateProduct = useMutation(api.products.updateProduct);
  const generateUploadUrl = useMutation(api.products.generateProductImageUploadUrl);
+ const addVariant = useMutation(api.products.addVariant);
+ const updateVariant = useMutation(api.products.updateVariant);
+
+ const variantGroup = useQuery(
+ api.products.listVariantGroup,
+ isEditing && id ? { id: id as Id<'products'> } : 'skip',
+ );
+ const isGrouped = (variantGroup?.length ?? 0) > 0;
 
  const [images, setImages] = useState<UploadedImage[]>([]);
  const [uploading, setUploading] = useState(false);
  const [compressing, setCompressing] = useState(false);
  const [submitError, setSubmitError] = useState<string | null>(null);
  const [dragIndex, setDragIndex] = useState<number | null>(null);
+ const [sourceSize, setSourceSize] = useState('');
+ const [newSize, setNewSize] = useState('');
+ const [newPrice, setNewPrice] = useState('');
+ const [variantBusy, setVariantBusy] = useState(false);
+ const [rowEdits, setRowEdits] = useState<
+ Record<string, { size: string; price: string }>
+ >({});
+ const [savingRows, setSavingRows] = useState<Record<string, boolean>>({});
 
  const {
  register,
@@ -73,6 +90,7 @@ export const ProductForm: React.FC = () => {
  reset,
  control,
  watch,
+ setValue,
  formState: { errors, isSubmitting },
  } = useForm<ProductFormValues>({
  defaultValues: {
@@ -258,6 +276,73 @@ export const ProductForm: React.FC = () => {
  }
  };
 
+ const variantErrorMessage = (err: unknown) =>
+ err instanceof Error ? err.message : 'Operația a eșuat.';
+
+ const handleAddVariant = async () => {
+ if (!id) return;
+ setVariantBusy(true);
+ try {
+ await addVariant({
+ sourceId: id as Id<'products'>,
+ sourceSizeLabel: isGrouped ? undefined : sourceSize,
+ sizeLabel: newSize,
+ price: parseFloat(newPrice),
+ });
+ toast.success('Mărime adăugată.');
+ setSourceSize('');
+ setNewSize('');
+ setNewPrice('');
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setVariantBusy(false);
+ }
+ };
+
+ const rowEdit = (member: { _id: string; sizeLabel?: string; price: number }) =>
+ rowEdits[member._id] ?? {
+ size: member.sizeLabel ?? '',
+ price: String(member.price),
+ };
+
+ const rowDirty = (member: { _id: string; sizeLabel?: string; price: number }) => {
+ const edit = rowEdit(member);
+ return (
+ edit.size !== (member.sizeLabel ?? '') ||
+ edit.price !== String(member.price)
+ );
+ };
+
+ const handleSaveVariantRow = async (member: {
+ _id: string;
+ sizeLabel?: string;
+ price: number;
+ }) => {
+ const edit = rowEdit(member);
+ setSavingRows((prev) => ({ ...prev, [member._id]: true }));
+ try {
+ await updateVariant({
+ id: member._id as Id<'products'>,
+ sizeLabel: edit.size,
+ price: parseFloat(edit.price),
+ });
+ toast.success('Mărime salvată.');
+ setRowEdits((prev) => {
+ const next = { ...prev };
+ delete next[member._id];
+ return next;
+ });
+ // Keep the main price field in sync so a later product save cannot
+ // push a stale price back over this edit.
+ if (member._id === id) setValue('price', edit.price);
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setSavingRows((prev) => ({ ...prev, [member._id]: false }));
+ }
+ };
+
  const isLoading = isEditing && catalog === undefined;
 
  const seoPreview = buildProductSeo(
@@ -397,6 +482,220 @@ export const ProductForm: React.FC = () => {
  />
  {errors.price && (
  <p className="mt-1 text-xs text-red-600 dark:text-red-400 ">{errors.price.message}</p>
+ )}
+ </div>
+
+ {/* Sizes */}
+ <div className="grid grid-cols-1 gap-4 p-4 bg-stone-50 dark:bg-stone-800 rounded-lg border border-border">
+ <div>
+ <h3 className="text-sm font-semibold text-foreground">Mărimi și prețuri</h3>
+ {!isEditing && (
+ <p className="mt-1 text-xs text-muted-foreground">
+ Salvează produsul, apoi poți adăuga mărimi.
+ </p>
+ )}
+ </div>
+
+ {isEditing && !isGrouped && (
+ <>
+ <p className="text-xs text-muted-foreground">
+ Numele produsului primește mărimea la final, ca să se vadă clar în
+ comenzi, POS și stocuri.
+ </p>
+ <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+ <div>
+ <Label htmlFor="sourceSize">Mărimea acestui produs</Label>
+ <Input
+ id="sourceSize"
+ type="text"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="ex. 15x20 cm"
+ value={sourceSize}
+ onChange={(e) => setSourceSize(e.target.value)}
+ />
+ </div>
+ <div>
+ <Label htmlFor="newSize">Mărime nouă</Label>
+ <Input
+ id="newSize"
+ type="text"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="ex. 36x38 cm"
+ value={newSize}
+ onChange={(e) => setNewSize(e.target.value)}
+ />
+ </div>
+ <div>
+ <Label htmlFor="newPrice">Preț (RON)</Label>
+ <Input
+ id="newPrice"
+ type="number"
+ step="0.01"
+ min="0"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="0.00"
+ value={newPrice}
+ onChange={(e) => setNewPrice(e.target.value)}
+ />
+ </div>
+ </div>
+ <div>
+ <Button
+ type="button"
+ variant="outline"
+ disabled={variantBusy || !newSize.trim() || !newPrice.trim() || !sourceSize.trim()}
+ onClick={handleAddVariant}
+ className="rounded-lg px-4 py-2 text-sm"
+ >
+ {variantBusy ? 'Se adaugă...' : 'Adaugă mărime'}
+ </Button>
+ </div>
+ </>
+ )}
+
+ {isEditing && isGrouped && variantGroup && (
+ <>
+ <div className="space-y-3">
+ {variantGroup.map((member) => {
+ const edit = rowEdit(member);
+ const dirty = rowDirty(member);
+ const saving = savingRows[member._id] ?? false;
+ const isCurrent = member._id === id;
+ return (
+ <div
+ key={member._id}
+ className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3 md:flex-row md:items-end md:gap-3"
+ >
+ <div className="flex-1">
+ <Label htmlFor={`size-${member._id}`}>
+ Mărime{' '}
+ {isCurrent && (
+ <span className="text-xs font-normal text-muted-foreground">
+ (Acest produs)
+ </span>
+ )}
+ </Label>
+ <Input
+ id={`size-${member._id}`}
+ type="text"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2"
+ value={edit.size}
+ onChange={(e) =>
+ setRowEdits((prev) => ({
+ ...prev,
+ [member._id]: { ...edit, size: e.target.value },
+ }))
+ }
+ />
+ </div>
+ <div className="md:w-28">
+ <Label htmlFor={`price-${member._id}`}>Preț (RON)</Label>
+ <Input
+ id={`price-${member._id}`}
+ type="number"
+ step="0.01"
+ min="0"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2"
+ value={edit.price}
+ onChange={(e) =>
+ setRowEdits((prev) => ({
+ ...prev,
+ [member._id]: { ...edit, price: e.target.value },
+ }))
+ }
+ />
+ </div>
+ <div className="md:w-20">
+ <span className="block text-sm font-medium text-stone-700 dark:text-stone-300">
+ Stoc
+ </span>
+ <p className="mt-1 rounded-lg border border-border bg-muted px-3 py-2 text-sm tabular-nums text-stone-700 dark:text-stone-300">
+ {member.trackStock === false ? '∞' : (member.stock ?? 0)}
+ </p>
+ </div>
+ <div className="md:w-24">
+ <span className="block text-sm font-medium text-stone-700 dark:text-stone-300">
+ Stare
+ </span>
+ <Badge className="mt-1 rounded-md border-0 bg-stone-100 px-2 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100 dark:bg-stone-700 dark:text-stone-200 dark:hover:bg-stone-700">
+ {member.status === 'archived'
+ ? 'Arhivat'
+ : member.status === 'inactive'
+ ? 'Inactiv'
+ : 'Activ'}
+ </Badge>
+ </div>
+ <div className="flex items-center gap-2">
+ <Button
+ type="button"
+ variant="outline"
+ disabled={!dirty || saving}
+ onClick={() => handleSaveVariantRow(member)}
+ className="rounded-lg px-3 py-2 text-sm"
+ >
+ {saving ? 'Se salvează...' : 'Salvează'}
+ </Button>
+ {!isCurrent && (
+ <Button
+ type="button"
+ variant="ghost"
+ asChild
+ className="px-2 text-sm text-amber-700 hover:text-amber-800 dark:text-amber-400"
+ >
+ <Link to={`/admin/products/${member._id}`}>Editează</Link>
+ </Button>
+ )}
+ </div>
+ </div>
+ );
+ })}
+ </div>
+
+ <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+ <div>
+ <Label htmlFor="newSize">Mărime nouă</Label>
+ <Input
+ id="newSize"
+ type="text"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="ex. 36x38 cm"
+ value={newSize}
+ onChange={(e) => setNewSize(e.target.value)}
+ />
+ </div>
+ <div>
+ <Label htmlFor="newPrice">Preț (RON)</Label>
+ <Input
+ id="newPrice"
+ type="number"
+ step="0.01"
+ min="0"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="0.00"
+ value={newPrice}
+ onChange={(e) => setNewPrice(e.target.value)}
+ />
+ </div>
+ <div className="flex items-end">
+ <Button
+ type="button"
+ variant="outline"
+ disabled={variantBusy || !newSize.trim() || !newPrice.trim()}
+ onClick={handleAddVariant}
+ className="rounded-lg px-4 py-2 text-sm"
+ >
+ {variantBusy ? 'Se adaugă...' : 'Adaugă mărime'}
+ </Button>
+ </div>
+ </div>
+ <p className="text-xs text-muted-foreground">
+ Mărimea nouă pornește cu stoc 0. Adaugă stocul din{' '}
+ <Link to="/admin/inventory" className="text-amber-700 dark:text-amber-400 underline">
+ Stocuri
+ </Link>
+ .
+ </p>
+ </>
  )}
  </div>
 

@@ -30,7 +30,14 @@ export default defineSchema({
     archivedAt: v.optional(v.number()),
     archivedBy: v.optional(v.string()),
     demoKey: v.optional(v.string()),
-  }).index("by_demoKey", ["demoKey"]),
+    variantGroupId: v.optional(v.id("products")),
+    variantOptions: v.optional(
+      v.array(v.object({ key: v.literal("size"), value: v.string() })),
+    ),
+    variantPosition: v.optional(v.number()),
+  })
+    .index("by_demoKey", ["demoKey"])
+    .index("by_variantGroup", ["variantGroupId"]),
   demoAssets: defineTable({
     key: v.string(),
     storageId: v.id("_storage"),

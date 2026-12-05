@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, internalMutation, internalQuery } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin, requirePermission } from "./lib/auth";
 import { resolveImageUrls } from "./lib/storage";
 import {
@@ -16,6 +17,12 @@ import {
   productStatus,
   validateSku,
 } from "./lib/products.utils";
+import {
+  replaceVariantSuffix,
+  stripVariantSuffix,
+  variantSizeLabel,
+  withVariantSuffix,
+} from "../shared/productVariants.utils";
 
 // Fetch all products
 export const getAll = query({
@@ -209,6 +216,21 @@ export const setStripeIds = mutation({
   },
 });
 
+const variantGroupMembers = async (
+  ctx: QueryCtx,
+  groupId: Id<"products">,
+) => {
+  const members = await ctx.db
+    .query("products")
+    .withIndex("by_variantGroup", (q) => q.eq("variantGroupId", groupId))
+    .collect();
+  return members.sort(
+    (a, b) =>
+      (a.variantPosition ?? Number.MAX_SAFE_INTEGER) -
+      (b.variantPosition ?? Number.MAX_SAFE_INTEGER),
+  );
+};
+
 export const getById = query({
   args: { id: v.id("products") },
   handler: async (ctx, { id }) => {
@@ -217,11 +239,29 @@ export const getById = query({
       return null;
     }
 
-    const imageUrls = await resolveImageUrls(ctx, product.imageStorageIds);
+    const claims = await onlineReviewClaims(ctx);
+    const members = product.variantGroupId
+      ? await variantGroupMembers(ctx, product.variantGroupId)
+      : [];
+    const sellable = members.filter(isSellable);
+    const fallbackUrls = await resolveImageUrls(
+      ctx,
+      sellable.find(
+        (member) =>
+          member.imageStorageIds && member.imageStorageIds.length > 0,
+      )?.imageStorageIds,
+    );
+    const withImages = async (member: typeof product) => {
+      const imageUrls = await resolveImageUrls(ctx, member.imageStorageIds);
+      return {
+        ...member,
+        imageUrls: imageUrls.length > 0 ? imageUrls : fallbackUrls,
+        availableStock: catalogAvailableStock(member, claims),
+      };
+    };
     return {
-      ...product,
-      imageUrls,
-      availableStock: catalogAvailableStock(product, await onlineReviewClaims(ctx)),
+      ...(await withImages(product)),
+      variants: await Promise.all(sellable.map(withImages)),
     };
   },
 });
@@ -331,7 +371,219 @@ export const updateProduct = mutation({
     if (fields.sku !== undefined) update.sku = await validateSku(ctx, id, fields.sku);
 
     await ctx.db.patch(id, update);
+
+    // Descriptions and category are shared by the whole variant group;
+    // price, names, stock and images stay per variant.
+    if (product.variantGroupId) {
+      const shared: Record<string, unknown> = {};
+      for (const key of [
+        "description",
+        "description_ro",
+        "description_en",
+        "description_de",
+        "category",
+      ] as const) {
+        if (fields[key] !== undefined) shared[key] = fields[key];
+      }
+      if (Object.keys(shared).length > 0) {
+        const siblings = await variantGroupMembers(ctx, product.variantGroupId);
+        await Promise.all(
+          siblings
+            .filter((sibling) => sibling._id !== id)
+            .map((sibling) => ctx.db.patch(sibling._id, shared)),
+        );
+      }
+    }
     return id;
+  },
+});
+
+const normalizeSizeLabel = (raw: string) => {
+  const label = raw.trim();
+  if (label.length < 1 || label.length > 40) {
+    throw new ConvexError(
+      "Mărimea trebuie să aibă între 1 și 40 de caractere.",
+    );
+  }
+  return label;
+};
+
+const normalizeVariantPrice = (price: number) => {
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new ConvexError("Prețul trebuie să fie mai mare decât 0.");
+  }
+  return Math.round(price * 100) / 100;
+};
+
+const assertSizeLabelFree = (
+  members: Doc<"products">[],
+  label: string,
+  excludeId?: Id<"products">,
+) => {
+  const wanted = label.toLowerCase();
+  if (
+    members.some(
+      (member) =>
+        member._id !== excludeId &&
+        variantSizeLabel(member)?.toLowerCase() === wanted,
+    )
+  ) {
+    throw new ConvexError("Există deja o mărime cu acest nume în grup.");
+  }
+};
+
+const suffixedLocalizedNames = (
+  product: Doc<"products">,
+  rename: (name: string) => string,
+) => ({
+  name: rename(product.name),
+  name_ro:
+    product.name_ro && product.name_ro.trim()
+      ? rename(product.name_ro)
+      : product.name_ro,
+  name_en:
+    product.name_en && product.name_en.trim()
+      ? rename(product.name_en)
+      : product.name_en,
+  name_de:
+    product.name_de && product.name_de.trim()
+      ? rename(product.name_de)
+      : product.name_de,
+});
+
+export const addVariant = mutation({
+  args: {
+    sourceId: v.id("products"),
+    sourceSizeLabel: v.optional(v.string()),
+    sizeLabel: v.string(),
+    price: v.number(),
+  },
+  handler: async (ctx, { sourceId, sourceSizeLabel, sizeLabel, price }) => {
+    await requireAdmin(ctx);
+    const label = normalizeSizeLabel(sizeLabel);
+    const sourceLabel =
+      sourceSizeLabel === undefined
+        ? undefined
+        : normalizeSizeLabel(sourceSizeLabel);
+    const newPrice = normalizeVariantPrice(price);
+
+    const source = await ctx.db.get(sourceId);
+    if (!source || source.archivedAt) {
+      throw new ConvexError("Produsul sursă nu există sau este arhivat.");
+    }
+
+    let members: Doc<"products">[];
+    let groupId: Id<"products">;
+    let sourceOptions = source.variantOptions;
+    if (!source.variantGroupId) {
+      if (!sourceLabel) {
+        throw new ConvexError(
+          "Completează mărimea produsului existent înainte de a adăuga alta.",
+        );
+      }
+      groupId = sourceId;
+      sourceOptions = [{ key: "size", value: sourceLabel }];
+      await ctx.db.patch(sourceId, {
+        variantGroupId: groupId,
+        variantOptions: sourceOptions,
+        variantPosition: 0,
+        ...suffixedLocalizedNames(source, (name) =>
+          withVariantSuffix(name, sourceLabel),
+        ),
+      });
+      members = [{ ...source, variantOptions: sourceOptions, variantPosition: 0 }];
+    } else {
+      groupId = source.variantGroupId;
+      members = await variantGroupMembers(ctx, groupId);
+    }
+
+    assertSizeLabelFree(members, label);
+
+    const stripSource = (name: string) =>
+      stripVariantSuffix(name, sourceOptions);
+    const newId = await ctx.db.insert("products", {
+      ...suffixedLocalizedNames(source, (name) =>
+        withVariantSuffix(stripSource(name), label),
+      ),
+      price: newPrice,
+      description: source.description,
+      description_ro: source.description_ro,
+      description_en: source.description_en,
+      description_de: source.description_de,
+      category: source.category,
+      trackStock: source.trackStock ?? true,
+      lowStockThreshold: source.lowStockThreshold,
+      active: source.active,
+      stock: 0,
+      sku: await generateSku(
+        ctx,
+        withVariantSuffix(stripSource(source.name), label),
+      ),
+      variantGroupId: groupId,
+      variantOptions: [{ key: "size", value: label }],
+      variantPosition:
+        Math.max(0, ...members.map((member) => member.variantPosition ?? 0)) +
+        1,
+    });
+    return newId;
+  },
+});
+
+export const updateVariant = mutation({
+  args: {
+    id: v.id("products"),
+    sizeLabel: v.optional(v.string()),
+    price: v.optional(v.number()),
+  },
+  handler: async (ctx, { id, sizeLabel, price }) => {
+    await requireAdmin(ctx);
+    const product = await ctx.db.get(id);
+    if (!product || !product.variantGroupId) {
+      throw new ConvexError("Produsul nu face parte dintr-un grup de mărimi.");
+    }
+
+    const update: Record<string, unknown> = {};
+    if (sizeLabel !== undefined) {
+      const label = normalizeSizeLabel(sizeLabel);
+      const members = await variantGroupMembers(ctx, product.variantGroupId);
+      assertSizeLabelFree(members, label, id);
+      const oldLabel = variantSizeLabel(product) ?? "";
+      update.variantOptions = [{ key: "size", value: label }];
+      Object.assign(
+        update,
+        suffixedLocalizedNames(product, (name) =>
+          replaceVariantSuffix(name, oldLabel, label),
+        ),
+      );
+    }
+    if (price !== undefined) {
+      update.price = normalizeVariantPrice(price);
+    }
+    await ctx.db.patch(id, update);
+    return id;
+  },
+});
+
+export const listVariantGroup = query({
+  args: { id: v.id("products") },
+  handler: async (ctx, { id }) => {
+    await requirePermission(ctx, "catalog.manage");
+    const product = await ctx.db.get(id);
+    if (!product || !product.variantGroupId) {
+      return [];
+    }
+    const members = await variantGroupMembers(ctx, product.variantGroupId);
+    return members.map((member) => ({
+      _id: member._id,
+      name: member.name,
+      sku: member.sku,
+      price: member.price,
+      stock: member.stock,
+      trackStock: member.trackStock,
+      status: productStatus(member),
+      sizeLabel: variantSizeLabel(member),
+      variantPosition: member.variantPosition,
+    }));
   },
 });
 

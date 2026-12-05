@@ -75,7 +75,10 @@
     "notFoundDescription": "Produsul pe care îl cauți nu există sau nu mai este disponibil.",
     "browseProducts": "Vezi toate produsele",
     "decreaseQuantity": "Scade cantitatea",
-    "increaseQuantity": "Crește cantitatea"
+    "increaseQuantity": "Crește cantitatea",
+    "sizeLabel": "Dimensiune",
+    "priceFrom": "de la",
+    "chooseSize": "Alege dimensiunea"
   },
   "hero": {
     "subtitle": "Artizanat & Tehnologie CNC",

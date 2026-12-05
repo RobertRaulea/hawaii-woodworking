@@ -33,6 +33,32 @@ class FakeConvexHttpClient {
         { _id: '../escape', name: 'Bad', price: 1 },
       ];
     }
+    if (catalogResult === 'variants') {
+      return [
+        {
+          _id: 'jx7small',
+          name: 'Icoană 15x20 cm',
+          price: 90,
+          availableStock: 2,
+          trackStock: true,
+          imageUrls: [],
+          variantGroupId: 'jx7small',
+          variantOptions: [{ key: 'size', value: '15x20 cm' }],
+          variantPosition: 0,
+        },
+        {
+          _id: 'jx7large',
+          name: 'Icoană 36x38 cm',
+          price: 160,
+          availableStock: 0,
+          trackStock: true,
+          imageUrls: [],
+          variantGroupId: 'jx7small',
+          variantOptions: [{ key: 'size', value: '36x38 cm' }],
+          variantPosition: 1,
+        },
+      ];
+    }
     return [
       {
         _id: 'jx7prod1',
@@ -239,6 +265,26 @@ test('production catalog query failure propagates without emitting success artif
     await withDist(false, async (dir) => {
       await assert.rejects(writeSearchFiles(PROD_ENV, dir), /catalog unavailable/);
       await assert.rejects(read(dir, 'sitemap.xml'));
+    });
+  } finally {
+    catalogResult = 'default';
+  }
+});
+
+test('production build: variant groups emit only the primary product page', async () => {
+  convexCalls.length = 0;
+  catalogResult = 'variants';
+  try {
+    await withDist(false, async (dir) => {
+      await writeSearchFiles(PROD_ENV, dir);
+      const sitemap = await read(dir, 'sitemap.xml');
+      assert.ok(sitemap.includes('<loc>https://www.hawaiiproducts.ro/product/jx7small</loc>'));
+      assert.ok(!sitemap.includes('/product/jx7large'));
+      const product = await read(dir, 'product/jx7small/index.html');
+      assert.ok(product.includes('Icoană'));
+      assert.ok(!product.includes('15x20'));
+      assert.ok(product.includes('90.00 RON'));
+      await assert.rejects(read(dir, 'product/jx7large/index.html'));
     });
   } finally {
     catalogResult = 'default';

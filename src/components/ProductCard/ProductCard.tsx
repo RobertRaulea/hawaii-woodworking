@@ -17,9 +17,10 @@ interface ProductCardProps {
  stock?: number;
  lowStockThreshold?: number;
  trackStock?: boolean;
+ variantCount?: number;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ name, price, imageUrls, id, stock, lowStockThreshold, trackStock }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({ name, price, imageUrls, id, stock, lowStockThreshold, trackStock, variantCount }) => {
  const { t } = useTranslation();
  const { addItem } = useCart();
 
@@ -89,12 +90,23 @@ export const ProductCard: React.FC<ProductCardProps> = ({ name, price, imageUrls
  )}
  <h3 className="font-serif text-sm sm:text-lg font-medium text-foreground mb-1.5 truncate" title={name}>{name}</h3>
  <div className="flex items-center justify-between">
- <p className="text-amber-700 dark:text-amber-400 font-semibold text-sm sm:text-base tracking-wide">{price.toFixed(2)} RON</p>
+ <p className="text-amber-700 dark:text-amber-400 font-semibold text-sm sm:text-base tracking-wide">
+ {variantCount && variantCount > 1 ? `${t('product.priceFrom')} ` : ''}
+ {price.toFixed(2)} RON
+ </p>
  </div>
  </div>
  </Link>
  <div className="px-3 pb-3 sm:px-5 sm:pb-5">
- {isOutOfStock ? (
+ {variantCount && variantCount > 1 ? (
+ <Button
+ variant="outline"
+ asChild
+ className="h-auto w-full rounded-md border-stone-900 dark:border-stone-400 px-2 py-2 text-xs sm:px-4 sm:py-2.5 sm:text-sm font-medium text-foreground transition-all duration-200 hover:bg-stone-900 hover:text-white dark:hover:bg-stone-50 dark:hover:text-stone-900"
+ >
+ <Link to={`/product/${id}`}>{t('product.chooseSize')}</Link>
+ </Button>
+ ) : isOutOfStock ? (
  <Button
  variant="outline"
  disabled

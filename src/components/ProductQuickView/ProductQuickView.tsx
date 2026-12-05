@@ -34,6 +34,7 @@ export const ProductQuickView: React.FC<ProductQuickViewProps> = ({
     open && productId ? { id: productId as Id<'products'> } : 'skip'
   );
   const product = useTranslatedProduct(rawProduct);
+  const hasVariants = (rawProduct?.variants?.length ?? 0) > 1;
   const loading = rawProduct === undefined;
 
   const [quantity, setQuantity] = useState(1);
@@ -185,6 +186,16 @@ export const ProductQuickView: React.FC<ProductQuickViewProps> = ({
                   </Button>
                 </div>
 
+                {hasVariants ? (
+                  <Button variant="secondary" size="2xl" asChild className="flex-1 rounded-md">
+                    <Link
+                      to={`/product/${product._id}`}
+                      onClick={() => onOpenChange(false)}
+                    >
+                      {t('product.chooseSize')}
+                    </Link>
+                  </Button>
+                ) : (
                 <Button
                   variant="secondary"
                   size="2xl"
@@ -199,6 +210,7 @@ export const ProductQuickView: React.FC<ProductQuickViewProps> = ({
                       ? t('product.maxInCart')
                       : t('product.addToCart')}
                 </Button>
+                )}
               </div>
 
               {product.description && (

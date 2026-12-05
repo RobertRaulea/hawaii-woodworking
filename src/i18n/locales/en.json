@@ -75,7 +75,10 @@
     "notFoundDescription": "The product you're looking for doesn't exist or is no longer available.",
     "browseProducts": "Browse all products",
     "decreaseQuantity": "Decrease quantity",
-    "increaseQuantity": "Increase quantity"
+    "increaseQuantity": "Increase quantity",
+    "sizeLabel": "Size",
+    "priceFrom": "from",
+    "chooseSize": "Choose size"
   },
   "hero": {
     "subtitle": "Craftsmanship & CNC Technology",

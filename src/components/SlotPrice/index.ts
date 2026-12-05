@@ -1,0 +1,1 @@
+export { SlotPrice } from './SlotPrice';

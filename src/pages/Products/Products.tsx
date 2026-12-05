@@ -17,8 +17,16 @@ import { SEO } from '../../components/SEO/SEO';
 import { ProductCard } from '../../components/ProductCard';
 import { ProductFilters } from '../../components/ProductFilters';
 import { SITE_URL } from '../../constants/site.constants';
+import { groupStorefrontProducts } from '../../../shared/productVariants.utils';
 
 type SortOption = 'price-asc' | 'price-desc' | 'name-asc';
+
+const storefrontProductStock = {
+ getStock: (product: Product) => product.stock,
+ setStock: (entry: Product, stock: number | undefined) => {
+ entry.stock = stock;
+ },
+};
 
 interface ProductsProps {
  embedded?: boolean;
@@ -39,7 +47,11 @@ export const Products: React.FC<ProductsProps> = ({ embedded = false }) => {
  const [searchParams, setSearchParams] = useSearchParams();
  const { products: rawProducts, loading, error } = useProducts();
  const { categories: rawCategories } = useCategories();
- const products = useTranslatedProducts(rawProducts);
+ const translatedProducts = useTranslatedProducts(rawProducts);
+ const products = useMemo(
+ () => groupStorefrontProducts(translatedProducts, storefrontProductStock),
+ [translatedProducts],
+ );
  const categories = useTranslatedCategories(rawCategories);
 
  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
@@ -329,6 +341,7 @@ export const Products: React.FC<ProductsProps> = ({ embedded = false }) => {
  stock={product.stock}
  lowStockThreshold={product.lowStockThreshold}
  trackStock={product.trackStock}
+ variantCount={product.variantCount}
  />
  ))}
  </div>

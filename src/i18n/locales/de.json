@@ -75,7 +75,10 @@
     "notFoundDescription": "Das gesuchte Produkt existiert nicht oder ist nicht mehr verfügbar.",
     "browseProducts": "Alle Produkte ansehen",
     "decreaseQuantity": "Menge verringern",
-    "increaseQuantity": "Menge erhöhen"
+    "increaseQuantity": "Menge erhöhen",
+    "sizeLabel": "Größe",
+    "priceFrom": "ab",
+    "chooseSize": "Größe wählen"
   },
   "hero": {
     "subtitle": "Handwerk & CNC-Technologie",
