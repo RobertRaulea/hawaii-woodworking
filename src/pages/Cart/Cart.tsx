@@ -11,13 +11,15 @@ import {
   trackAnalytics,
 } from '../../utils/analytics.utils';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ProductQuickView } from '../../components/ProductQuickView';
+import { CartStockNotice } from '../../components/CartStockNotice';
 
 export const Cart: React.FC = () => {
  const { t } = useTranslation();
- const { state, removeItem, updateQuantity } = useCart();
+ const { state, removeItem, updateQuantity, hasUnavailableItems } = useCart();
  const navigate = useNavigate();
  const [searchParams, setSearchParams] = useSearchParams();
  const [quickViewId, setQuickViewId] = useState<string | null>(null);
@@ -121,6 +123,7 @@ export const Cart: React.FC = () => {
  </Button>
  </Alert>
  )}
+ <CartStockNotice />
  <h1 className="font-serif text-3xl lg:text-4xl font-medium text-foreground mb-10">{t('cart.title')}</h1>
  <div className="flex flex-col lg:flex-row gap-10 lg:gap-16">
  <div className="flex-grow">
@@ -149,6 +152,9 @@ export const Cart: React.FC = () => {
  </button>
  </h3>
  <p className="text-muted-foreground text-sm mt-0.5">{formatPrice(item.price)}</p>
+ {item.unavailable && (
+ <Badge variant="warning" className="mt-1">{t('cart.soldOut')}</Badge>
+ )}
  </div>
  <div className="flex items-center gap-3">
  <Button
@@ -165,6 +171,7 @@ export const Cart: React.FC = () => {
  onClick={() => updateQuantity(item.id, item.quantity + 1)}
  disabled={(() => {
  const isTrackingStock = item.trackStock ?? true;
+ if (item.unavailable) return true;
  if (!isTrackingStock) return false;
  const availableStock = item.stock ?? 0;
  return item.quantity >= availableStock;
@@ -203,11 +210,18 @@ export const Cart: React.FC = () => {
  </div>
  </div>
  <Button
- className="h-auto w-full rounded-md bg-stone-900 py-3 text-sm font-medium tracking-wide text-white transition-all duration-200 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white"
+ disabled={hasUnavailableItems}
+ aria-describedby={hasUnavailableItems ? 'cart-unavailable-helper' : undefined}
+ className="h-auto w-full rounded-md bg-stone-900 py-3 text-sm font-medium tracking-wide text-white transition-all duration-200 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white disabled:opacity-50"
  onClick={() => navigate('/shipping')}
  >
  {t('cart.checkout')}
  </Button>
+ {hasUnavailableItems && (
+ <p id="cart-unavailable-helper" className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+ {t('cart.removeUnavailable')}
+ </p>
+ )}
  </Card>
  </div>
  </div>

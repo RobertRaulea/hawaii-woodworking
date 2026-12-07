@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as cart from "../cart.js";
 import type * as categories from "../categories.js";
 import type * as checkout from "../checkout.js";
 import type * as codOrders from "../codOrders.js";
@@ -52,6 +53,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  cart: typeof cart;
   categories: typeof categories;
   checkout: typeof checkout;
   codOrders: typeof codOrders;

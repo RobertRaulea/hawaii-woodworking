@@ -172,7 +172,11 @@
     "itemAdded": "Produs adăugat în coș",
     "itemRemoved": "Produs eliminat din coș",
     "shipping": "Livrare",
-    "tax": "TVA"
+    "tax": "TVA",
+    "stockReduced": "Stocul pentru {{name}} s-a modificat. Am ajustat cantitatea de la {{from}} la {{to}}.",
+    "stockUnavailable": "{{name}} nu mai este în stoc. Scoate produsul din coș pentru a continua.",
+    "soldOut": "Stoc epuizat",
+    "removeUnavailable": "Scoate produsele epuizate din coș pentru a continua."
   },
   "checkout": {
     "title": "Finalizare comandă",

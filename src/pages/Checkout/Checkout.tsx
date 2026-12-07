@@ -18,6 +18,7 @@ import { getAppEnvironment } from '../../utils/environment.utils';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field';
 import { Card } from '@/components/ui/card';
+import { CartStockNotice } from '../../components/CartStockNotice';
 
 export const Checkout: React.FC = () => {
  const { t, i18n } = useTranslation();
@@ -90,7 +91,7 @@ export const Checkout: React.FC = () => {
  codError: 'Wir konnten die Bestellung nicht aufgeben. Bitte versuche es erneut.',
  },
  }[language === 'en' || language === 'de' ? language : 'ro'];
- const { state } = useCart();
+ const { state, hasUnavailableItems } = useCart();
  const { shippingData } = useShipping();
  const isProductionEnv = getAppEnvironment() === 'production';
  const shippingCountry = shippingData?.shippingAddress.country.trim().normalize('NFC').toLowerCase();
@@ -242,6 +243,7 @@ export const Checkout: React.FC = () => {
  return (
  <div className="max-w-2xl mx-auto px-6 lg:px-8 py-12 lg:py-16">
  <h1 className="font-serif text-3xl font-medium text-foreground mb-8">{t('checkout.title')}</h1>
+ <CartStockNotice />
  
  <Card className="rounded-lg border-border p-6 shadow-none">
  {state.items.length === 0 && <p className="text-muted-foreground text-sm">{t('checkout.empty', { defaultValue: copy.empty })}</p>}
@@ -335,9 +337,15 @@ export const Checkout: React.FC = () => {
  !authReady ||
  !shippingData ||
  !countryValid ||
+ hasUnavailableItems ||
  (paymentMethod === 'cod' && !codEligible)
  }
- aria-describedby={isProductionEnv ? undefined : 'shipping-tariff-notice'}
+ aria-describedby={
+ [
+ !isProductionEnv ? 'shipping-tariff-notice' : null,
+ hasUnavailableItems ? 'cart-unavailable-helper' : null,
+ ].filter(Boolean).join(' ') || undefined
+ }
  onClick={paymentMethod === 'cod' ? handleCodOrder : handleCheckout}
  className="mt-8 h-auto w-full rounded-md bg-stone-900 px-6 py-3.5 text-sm font-medium tracking-wide text-white transition-all duration-200 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white disabled:opacity-50"
  >
@@ -349,6 +357,11 @@ export const Checkout: React.FC = () => {
  ? t('checkout.codButton', { defaultValue: copy.codButton })
  : t('checkout.payButton', { defaultValue: copy.payButton })}
  </Button>
+ {hasUnavailableItems && (
+ <p id="cart-unavailable-helper" className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+ {t('cart.removeUnavailable')}
+ </p>
+ )}
  </div>
  );
 };

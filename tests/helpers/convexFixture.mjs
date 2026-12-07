@@ -25,6 +25,7 @@ export const fixture = () => {
       },
     },
     db: {
+      normalizeId: (name, id) => (table(name).has(id) ? id : null),
       get: async (id) => {
         for (const values of tables.values())
           if (values.has(id)) return structuredClone(values.get(id));

@@ -116,6 +116,8 @@ test('production checkout with live-mode configuration creates a Stripe session'
   assert.equal(result.url, 'https://checkout.stripe.test/session');
   const session = stripeCalls.find(([name]) => name === 'session')[1];
   assert.equal(session.success_url, 'https://www.hawaiiproducts.ro/thank-you?session_id={CHECKOUT_SESSION_ID}');
+  const expiresIn = session.expires_at - Math.floor(Date.now() / 1000);
+  assert.ok(expiresIn > 30 * 60 && expiresIn <= 31 * 60);
   assert.ok(mutations.some(([name]) => name === 'orders:createPendingOrder'));
 });
 

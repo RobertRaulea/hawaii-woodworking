@@ -254,6 +254,9 @@ export const createCheckoutSession = action({
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
+      // Stripe requires expiry at least 30 minutes out; the extra minute
+      // covers clock and request latency.
+      expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
       line_items: lineItems,
       customer: stripeCustomerId,
       success_url: `${safeOrigin}/thank-you?session_id={CHECKOUT_SESSION_ID}`,

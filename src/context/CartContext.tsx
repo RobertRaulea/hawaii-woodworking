@@ -1,7 +1,7 @@
-import React, { createContext, useContext, useReducer, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useState } from 'react';
 import { toast } from '@/components/ui/sonner';
 import { trackAnalytics } from '../utils/analytics.utils';
-import type { CartItem, CartState, CartAction, CartContextType } from '../types/cart.types';
+import type { CartItem, CartState, CartAction, CartContextType, CartStockNotice, CartStockUpdate } from '../types/cart.types';
 
 export type { CartItem } from '../types/cart.types';
 
@@ -40,6 +40,40 @@ const cartReducer = (state: CartState, action: CartAction): CartState => {
  : item
  ),
  };
+ case 'SYNC_STOCK': {
+ const updates = new Map(action.payload.map(update => [update.productId, update]));
+ let changed = false;
+ const items = state.items.map(item => {
+ const update = updates.get(item.id);
+ if (!update) {
+ return item;
+ }
+ const nextStock = update.availableStock ?? undefined;
+ const tracked = nextStock !== undefined;
+ const nextUnavailable = !update.sellable || nextStock === 0;
+ let nextQuantity = item.quantity;
+ if (!nextUnavailable && nextStock !== undefined && item.quantity > nextStock) {
+ nextQuantity = nextStock;
+ }
+ if (
+ nextStock === item.stock &&
+ tracked === (item.trackStock ?? true) &&
+ nextUnavailable === (item.unavailable ?? false) &&
+ nextQuantity === item.quantity
+ ) {
+ return item;
+ }
+ changed = true;
+ return {
+ ...item,
+ stock: nextStock,
+ trackStock: tracked,
+ unavailable: nextUnavailable,
+ quantity: nextQuantity,
+ };
+ });
+ return changed ? { ...state, items } : state;
+ }
  case 'CLEAR_CART':
  return {
  ...state,
@@ -57,7 +91,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
  return savedCart ? JSON.parse(savedCart) : { items: [] };
  });
 
+ const [stockNotices, setStockNotices] = useState<CartStockNotice[]>([]);
+
  const totalItems = state.items.reduce((total, item) => total + item.quantity, 0);
+ const hasUnavailableItems = state.items.some(item => item.unavailable ?? false);
 
  // Save to localStorage whenever cart state changes
  useEffect(() => {
@@ -94,7 +131,58 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
  const removeItem = (id: string) => {
  dispatch({ type: 'REMOVE_ITEM', payload: id });
+ setStockNotices(prev => prev.filter(notice => notice.id !== id));
  };
+
+ const syncStock = (updates: CartStockUpdate[]) => {
+ const updateMap = new Map(updates.map(update => [update.productId, update]));
+ const newNotices: CartStockNotice[] = [];
+ for (const item of state.items) {
+ const update = updateMap.get(item.id);
+ if (!update) {
+ continue;
+ }
+ const availableStock = update.availableStock;
+ const unavailable = !update.sellable || availableStock === 0;
+ if (unavailable && !(item.unavailable ?? false)) {
+ newNotices.push({ id: item.id, name: item.name, kind: 'unavailable' });
+ } else if (
+ !unavailable &&
+ availableStock !== null &&
+ item.quantity > availableStock
+ ) {
+ newNotices.push({
+ id: item.id,
+ name: item.name,
+ kind: 'reduced',
+ from: item.quantity,
+ to: availableStock,
+ });
+ }
+ }
+ if (newNotices.length > 0) {
+ setStockNotices(prev => {
+ const byId = new Map(prev.map(notice => [notice.id, notice]));
+ for (const notice of newNotices) {
+ byId.set(notice.id, notice);
+ }
+ return [...byId.values()];
+ });
+ for (const notice of newNotices) {
+ toast.warning(
+ notice.kind === 'reduced'
+ ? `Stocul pentru ${notice.name} s-a modificat. Am ajustat cantitatea de la ${notice.from} la ${notice.to}.`
+ : `${notice.name} nu mai este în stoc. Scoate produsul din coș pentru a continua.`,
+ { duration: 4000 }
+ );
+ }
+ }
+ dispatch({ type: 'SYNC_STOCK', payload: updates });
+ };
+
+ const dismissStockNotices = useCallback(() => {
+ setStockNotices([]);
+ }, []);
 
  const updateQuantity = (id: string, quantity: number) => {
  if (quantity <= 0) {
@@ -131,7 +219,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
  }, []);
 
  return (
- <CartContext.Provider value={{ state, addItem, removeItem, updateQuantity, clearCart, totalItems }}>
+ <CartContext.Provider value={{ state, addItem, removeItem, updateQuantity, clearCart, syncStock, stockNotices, dismissStockNotices, hasUnavailableItems, totalItems }}>
  {children}
  </CartContext.Provider>
  );

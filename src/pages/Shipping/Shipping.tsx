@@ -21,6 +21,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { FieldError, FieldLabel } from '@/components/ui/field';
 import { OptionSelect } from '../../components/OptionSelect';
+import { CartStockNotice } from '../../components/CartStockNotice';
 
 const COUNTRIES = [
  'România',
@@ -213,7 +214,7 @@ export const Shipping: React.FC = () => {
  });
  const navigate = useNavigate();
  const { setShippingData, shippingData } = useShipping();
- const { state: cartState } = useCart();
+ const { state: cartState, hasUnavailableItems } = useCart();
  const { customer, isLoading: isProfileLoading } = useCustomerProfile();
  const { settings: shippingSettings } = useShippingSettings();
  const { isSignedIn } = useAuth();
@@ -564,6 +565,8 @@ export const Shipping: React.FC = () => {
  <p className="text-muted-foreground text-sm mb-10">
  Completează datele de mai jos pentru a continua comanda.
  </p>
+
+ <CartStockNotice />
 
  {!isSignedIn && (
  <div className="text-sm text-muted-foreground mb-6">
@@ -1085,13 +1088,21 @@ export const Shipping: React.FC = () => {
  >
  ← Înapoi la coș
  </Button>
+ <div className="flex w-full flex-col items-end gap-2 md:w-auto">
  <Button
  type="submit"
- disabled={submitting}
+ disabled={submitting || hasUnavailableItems}
+ aria-describedby={hasUnavailableItems ? 'cart-unavailable-helper' : undefined}
  className="h-auto w-full rounded-md bg-stone-900 px-10 py-3 text-sm font-medium tracking-wide text-white transition-all duration-200 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white disabled:opacity-50 md:w-auto"
  >
  {submitting ? 'Se procesează...' : 'Continuă spre plată'}
  </Button>
+ {hasUnavailableItems && (
+ <p id="cart-unavailable-helper" className="text-sm text-amber-800 dark:text-amber-300">
+ {t('cart.removeUnavailable')}
+ </p>
+ )}
+ </div>
  </div>
  </form>
  </div>

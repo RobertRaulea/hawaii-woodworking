@@ -172,7 +172,11 @@
     "itemAdded": "Artikel zum Warenkorb hinzugefügt",
     "itemRemoved": "Artikel aus dem Warenkorb entfernt",
     "shipping": "Versand",
-    "tax": "MwSt"
+    "tax": "MwSt",
+    "stockReduced": "Der Bestand für {{name}} hat sich geändert. Die Menge wurde von {{from}} auf {{to}} angepasst.",
+    "stockUnavailable": "{{name}} ist nicht mehr auf Lager. Entfernen Sie den Artikel aus dem Warenkorb, um fortzufahren.",
+    "soldOut": "Ausverkauft",
+    "removeUnavailable": "Entfernen Sie die ausverkauften Artikel aus dem Warenkorb, um fortzufahren."
   },
   "checkout": {
     "title": "Kasse",

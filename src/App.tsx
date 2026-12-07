@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Layout } from './components/Layout';
 import { Home } from './pages/Home/Home';
 import { CartProvider } from './context/CartContext';
+import { CartStockSync } from './components/CartStockSync';
 import { ShippingProvider } from './context/ShippingContext';
 import MaintenanceGuard from './components/MaintenanceGuard/MaintenanceGuard';
 import { AdminRoute, StaffHome } from './components/AdminRoute';
@@ -74,6 +75,7 @@ function App() {
  <HelmetProvider>
  <CartProvider>
  <ShippingProvider>
+ <CartStockSync />
  <Router>
  <EnvironmentBanner />
  <Analytics />

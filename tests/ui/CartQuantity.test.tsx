@@ -5,9 +5,10 @@ import type { ReactNode } from 'react';
 
 const success = mock.fn();
 const error = mock.fn();
+const warning = mock.fn();
 mock.module(
   new URL('../../src/components/ui/sonner.tsx', import.meta.url).href,
-  { namedExports: { toast: { success, error } } },
+  { namedExports: { toast: { success, error, warning } } },
 );
 
 const { CartProvider, useCart } = await import('../../src/context/CartContext.tsx');
@@ -26,6 +27,7 @@ beforeEach(() => {
   localStorage.clear();
   success.mock.resetCalls();
   error.mock.resetCalls();
+  warning.mock.resetCalls();
 });
 
 it('preserves a new product quantity of three and accumulates a repeat add of two', () => {
@@ -89,4 +91,131 @@ it('preserves requested quantities when stock tracking is disabled', () => {
     assert.equal(result.current.addItem(item, 0, false, 3), true);
   });
   assert.equal(result.current.state.items[0].quantity, 3);
+});
+
+it('clamps quantity to live stock with a single notice and toast', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 8, true, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 3 },
+    ]);
+  });
+  assert.equal(result.current.state.items[0].quantity, 3);
+  assert.equal(result.current.state.items[0].stock, 3);
+  assert.deepEqual(result.current.stockNotices, [
+    { id: 'product-1', name: 'Wooden bowl', kind: 'reduced', from: 5, to: 3 },
+  ]);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(result.current.hasUnavailableItems, false);
+  assert.equal(
+    JSON.parse(localStorage.getItem('cart') ?? '{}').items[0].quantity,
+    3,
+  );
+});
+
+it('ignores a repeated identical sync without new notices or renders', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 8, true, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 3 },
+    ]);
+  });
+  const syncedState = result.current.state;
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 3 },
+    ]);
+  });
+  assert.equal(result.current.state, syncedState);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.equal(result.current.stockNotices.length, 1);
+});
+
+it('marks zero-stock items unavailable while keeping their quantity, then recovers', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 8, true, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 0 },
+    ]);
+  });
+  assert.equal(result.current.state.items[0].quantity, 5);
+  assert.equal(result.current.state.items[0].unavailable, true);
+  assert.equal(result.current.hasUnavailableItems, true);
+  assert.deepEqual(result.current.stockNotices, [
+    { id: 'product-1', name: 'Wooden bowl', kind: 'unavailable' },
+  ]);
+
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 3 },
+    ]);
+  });
+  assert.equal(result.current.state.items[0].unavailable, false);
+  assert.equal(result.current.hasUnavailableItems, false);
+  assert.equal(result.current.state.items[0].quantity, 3);
+});
+
+it('marks unsellable products unavailable and never clamps untracked items', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 0, false, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: null },
+    ]);
+  });
+  assert.equal(result.current.state.items[0].quantity, 5);
+  assert.equal(result.current.state.items[0].trackStock, false);
+  assert.equal(result.current.hasUnavailableItems, false);
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: false, availableStock: 0 },
+    ]);
+  });
+  assert.equal(result.current.state.items[0].unavailable, true);
+  assert.equal(result.current.hasUnavailableItems, true);
+});
+
+it('removing an item drops its stock notice', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 8, true, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 0 },
+    ]);
+  });
+  assert.equal(result.current.stockNotices.length, 1);
+  act(() => {
+    result.current.removeItem('product-1');
+  });
+  assert.equal(result.current.stockNotices.length, 0);
+  assert.equal(result.current.hasUnavailableItems, false);
+});
+
+it('dismisses accumulated stock notices', () => {
+  const { result } = renderHook(useCart, { wrapper });
+  act(() => {
+    result.current.addItem(item, 8, true, 5);
+  });
+  act(() => {
+    result.current.syncStock([
+      { productId: 'product-1', sellable: true, availableStock: 3 },
+    ]);
+  });
+  act(() => {
+    result.current.dismissStockNotices();
+  });
+  assert.equal(result.current.stockNotices.length, 0);
 });

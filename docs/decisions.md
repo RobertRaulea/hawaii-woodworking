@@ -37,3 +37,7 @@ Entry format: `YYYY-MM-DD — Decision. Why. (Status: confirmed | to confirm | d
 ## Confirmed by Robert (2026-12-04)
 
 - 2026-12-04 — Product sizes (variants) are built now, before launch, as an explicit exception to the "MVP only" rule. Each size is a separate product with its own price, stock, SKU and optional own images, linked to its siblings by a variant group. The storefront shows the group as one product with a size selector and a slot-machine price animation. The price per size is edited from admin. Stock, POS, transfers and orders stay per product and are unchanged. The model accepts more option types later (for example wood type). (Status: confirmed)
+
+## Confirmed by Robert (2026-12-07)
+
+- 2026-12-07 — Cart stock sync: the cart reads live available stock from Convex. When stock drops below the cart quantity, the quantity is reduced automatically and the customer sees a toast plus a persistent notice. A product with zero available stock (or no longer sellable) stays in the cart marked "Stoc epuizat" and blocks checkout until the customer removes it. The Stripe Checkout session expires after 31 minutes instead of 24 hours to shrink the window in which two customers pay for the same stock. Not now: reserving stock during payment. Why: customers must not discover missing stock only at payment, and a paid order without stock needs a manual refund. (Status: confirmed)

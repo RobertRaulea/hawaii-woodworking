@@ -172,7 +172,11 @@
     "itemAdded": "Item added to cart",
     "itemRemoved": "Item removed from cart",
     "shipping": "Shipping",
-    "tax": "Tax"
+    "tax": "Tax",
+    "stockReduced": "Stock for {{name}} changed. We adjusted the quantity from {{from}} to {{to}}.",
+    "stockUnavailable": "{{name}} is no longer in stock. Remove it from your cart to continue.",
+    "soldOut": "Sold out",
+    "removeUnavailable": "Remove the sold-out items from your cart to continue."
   },
   "checkout": {
     "title": "Checkout",
