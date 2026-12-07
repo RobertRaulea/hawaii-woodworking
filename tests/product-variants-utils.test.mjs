@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   groupStorefrontProducts,
+  guessSizeLabel,
   replaceVariantSuffix,
   stripVariantSuffix,
   variantSizeLabel,
@@ -85,6 +86,21 @@ const variant = (id, overrides = {}) => ({
   variantPosition: 0,
   imageUrls: [],
   ...overrides,
+});
+
+test("guessSizeLabel detects a trailing dimension", () => {
+  assert.equal(guessSizeLabel("Icoană 15x20 cm"), "15x20 cm");
+  assert.equal(guessSizeLabel("Icoană - 37 x 27 cm"), "37 x 27 cm");
+  assert.equal(guessSizeLabel("Icoană 10X15cm"), "10X15cm");
+  assert.equal(guessSizeLabel("Platou 30×40 cm"), "30×40 cm");
+  assert.equal(guessSizeLabel("Rama 21x29,7 mm"), "21x29,7 mm");
+});
+
+test("guessSizeLabel returns undefined without a trailing dimension", () => {
+  assert.equal(guessSizeLabel("Icoană"), undefined);
+  assert.equal(guessSizeLabel("Icoană 15x20 cm ediție"), undefined);
+  assert.equal(guessSizeLabel("Set 2 icoane"), undefined);
+  assert.equal(guessSizeLabel("  "), undefined);
 });
 
 test("groupStorefrontProducts keeps ungrouped products and order", () => {

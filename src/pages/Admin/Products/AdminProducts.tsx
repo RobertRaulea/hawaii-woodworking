@@ -22,11 +22,16 @@ import {
  TableRow,
 } from '@/components/ui/table';
 import { inventoryError } from '../../../utils/inventory.utils';
+import { stripVariantSuffix } from '../../../../shared/productVariants.utils';
 
 type AdminProduct = Doc<'products'> & {
  status: 'active' | 'inactive' | 'archived';
  imageUrls: (string | null)[];
 };
+
+type ProductRow =
+ | { kind: 'single'; product: AdminProduct }
+ | { kind: 'group'; id: string; members: AdminProduct[] };
 
 type StatusFilter = 'visible' | 'active' | 'inactive' | 'archived';
 
@@ -93,9 +98,32 @@ export const AdminProducts: React.FC = () => {
  });
  }, [products, search, categoryFilter, statusFilter]);
 
- const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+ // One row per product or per variant group; a group row appears when at
+ // least one member passes the filters.
+ const rows = useMemo<ProductRow[]>(() => {
+ const result: ProductRow[] = [];
+ const indexByGroup = new Map<string, number>();
+ for (const product of filtered) {
+ const groupId = product.variantGroupId;
+ if (!groupId) {
+ result.push({ kind: 'single', product });
+ continue;
+ }
+ const index = indexByGroup.get(groupId);
+ if (index === undefined) {
+ indexByGroup.set(groupId, result.length);
+ result.push({ kind: 'group', id: groupId, members: [product] });
+ } else {
+ const row = result[index];
+ if (row.kind === 'group') row.members.push(product);
+ }
+ }
+ return result;
+ }, [filtered]);
+
+ const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
  const currentPage = Math.min(page, pageCount - 1);
- const visible = filtered.slice(
+ const visible = rows.slice(
  currentPage * PAGE_SIZE,
  (currentPage + 1) * PAGE_SIZE,
  );
@@ -134,121 +162,7 @@ export const AdminProducts: React.FC = () => {
  if (ok) setDeleting(null);
  };
 
- if (products === undefined) {
- return (
- <div className="flex items-center justify-center py-20">
- <p className="text-muted-foreground">Se încarcă produsele...</p>
- </div>
- );
- }
-
- return (
- <section>
- <div className="mb-6 flex items-center justify-between">
- <h1 className="text-2xl md:text-3xl font-medium font-serif text-foreground">Produse</h1>
- <Button variant="brand"
- asChild
- className="rounded-lg py-2.5"
- >
- <Link to="/admin/products/new">
- <Plus className="size-4" />
- Adaugă produs
- </Link>
- </Button>
- </div>
-
- {actionError ? (
- <Alert variant="destructive" className="mb-4">
- <AlertDescription>{actionError}</AlertDescription>
- </Alert>
- ) : null}
-
- {products.length === 0 ? (
- <Empty className="gap-0 flex-initial rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-card p-12 text-center">
- <p className="mb-4 text-muted-foreground">Nu există produse încă.</p>
- <Button
- asChild
- variant="link"
- className="gap-2 text-sm font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-400"
- >
- <Link to="/admin/products/new">
- <Plus className="size-4" />
- Adaugă primul produs
- </Link>
- </Button>
- </Empty>
- ) : (
- <>
- <div className="mb-4 grid gap-3 md:grid-cols-[1fr_auto_auto]">
- <Input
- type="search"
- value={search}
- onChange={(e) => {
- setSearch(e.target.value);
- setPage(0);
- }}
- placeholder="Caută după nume sau SKU..."
- className="h-auto w-full rounded-lg px-3 py-2.5"
- />
- <OptionSelect
- aria-label="Categorie"
- value={categoryFilter}
- onValueChange={(v) => {
- setCategoryFilter(v);
- setPage(0);
- }}
- className="rounded-lg px-3 py-2.5"
- options={[
- { value: '', label: 'Toate categoriile' },
- ...categories.map((name) => ({ value: name, label: name })),
- ]}
- />
- <OptionSelect
- aria-label="Stare"
- value={statusFilter}
- onValueChange={(v) => {
- setStatusFilter(v as StatusFilter);
- setPage(0);
- }}
- className="rounded-lg px-3 py-2.5"
- options={[
- { value: 'visible', label: 'Toate (fără arhivate)' },
- { value: 'active', label: 'Activ' },
- { value: 'inactive', label: 'Inactiv' },
- { value: 'archived', label: 'Arhivat' },
- ]}
- />
- </div>
-
- <div className="overflow-x-auto rounded-lg border border-border bg-card">
- <Table className="w-full text-sm">
- <TableHeader>
- <TableRow className="bg-stone-50 dark:bg-stone-800 ">
- <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
- Imagine
- </TableHead>
- <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
- Nume
- </TableHead>
- <TableHead className="hidden px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 md:table-cell">
- Categorie
- </TableHead>
- <TableHead className="px-4 py-3 text-right font-medium text-stone-600 dark:text-stone-300 ">
- Preț
- </TableHead>
- <TableHead className="hidden px-4 py-3 text-center font-medium text-stone-600 dark:text-stone-300 lg:table-cell">
- Stoc
- </TableHead>
- <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
- Stare
- </TableHead>
- <TableHead className="px-4 py-3 text-right font-medium text-stone-600 dark:text-stone-300 ">
- Acțiuni
- </TableHead>
- </TableRow>
- </TableHeader>
- <TableBody>
- {visible.map((product) => (
+ const renderProductRow = (product: AdminProduct) => (
  <TableRow
  key={product._id}
  className="transition-colors last:border-b-0 hover:bg-stone-50 dark:hover:bg-stone-900"
@@ -369,7 +283,212 @@ export const AdminProducts: React.FC = () => {
  </div>
  </TableCell>
  </TableRow>
- ))}
+ );
+
+ const renderGroupRow = (row: Extract<ProductRow, { kind: 'group' }>) => {
+ const members = [...row.members].sort(
+ (a, b) => (a.variantPosition ?? 0) - (b.variantPosition ?? 0),
+ );
+ const primary = members[0];
+ const image = members.find((member) => member.imageUrls?.[0])?.imageUrls?.[0];
+ const name = stripVariantSuffix(primary.name, primary.variantOptions);
+ const minPrice = Math.min(...members.map((member) => member.price));
+ const maxPrice = Math.max(...members.map((member) => member.price));
+ const untracked = members.some((member) => member.trackStock === false);
+ const totalStock = members.reduce(
+ (sum, member) => sum + (member.stock ?? 0),
+ 0,
+ );
+ const status = members.some((member) => member.status === 'active')
+ ? 'active'
+ : primary.status;
+ return (
+ <TableRow
+ key={`group-${row.id}`}
+ className="transition-colors last:border-b-0 hover:bg-stone-50 dark:hover:bg-stone-900"
+ >
+ <TableCell className="px-4 py-3">
+ <ProductThumb src={image} alt={name} />
+ </TableCell>
+ <TableCell className="px-4 py-3">
+ <p className="font-medium text-foreground">
+ {name}{' '}
+ <Badge variant="stone" className="ml-1 align-middle">
+ {members.length} mărimi
+ </Badge>
+ </p>
+ <p className="text-xs text-muted-foreground">
+ {primary.sku || 'Fără SKU'}
+ </p>
+ </TableCell>
+ <TableCell className="hidden px-4 py-3 text-muted-foreground md:table-cell">
+ {primary.category ?? '—'}
+ </TableCell>
+ <TableCell className="px-4 py-3 text-right text-stone-700 dark:text-stone-300 ">
+ {minPrice === maxPrice
+ ? `${minPrice.toFixed(2)} RON`
+ : `${minPrice.toFixed(2)}–${maxPrice.toFixed(2)} RON`}
+ </TableCell>
+ <TableCell className="hidden px-4 py-3 text-center lg:table-cell">
+ {untracked ? (
+ <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+ <Package className="h-3.5 w-3.5" />
+ Nelimitat
+ </span>
+ ) : (
+ <Button
+ asChild
+ variant="ghost"
+ size="sm"
+ className="h-auto gap-1.5 rounded-full bg-green-100 dark:bg-green-900/40 px-2.5 py-1 text-xs font-medium text-green-700 dark:text-green-400 hover:bg-green-200 hover:text-green-700 dark:hover:text-green-400"
+ >
+ <Link to="/admin/inventory">{totalStock}</Link>
+ </Button>
+ )}
+ </TableCell>
+ <TableCell className="px-4 py-3">
+ <Badge variant={STATUS_BADGES[status]}>
+ {STATUS_LABELS[status]}
+ </Badge>
+ </TableCell>
+ <TableCell className="px-4 py-3 text-right">
+ <div className="flex items-center justify-end gap-2">
+ <Button
+ asChild
+ variant="ghost"
+ size="sm"
+ className="gap-1 px-2.5 text-xs font-medium"
+ >
+ <Link to={`/admin/products/${primary._id}`}>
+ <Pencil className="h-3.5 w-3.5" />
+ Editează
+ </Link>
+ </Button>
+ </div>
+ </TableCell>
+ </TableRow>
+ );
+ };
+
+ if (products === undefined) {
+ return (
+ <div className="flex items-center justify-center py-20">
+ <p className="text-muted-foreground">Se încarcă produsele...</p>
+ </div>
+ );
+ }
+
+ return (
+ <section>
+ <div className="mb-6 flex items-center justify-between">
+ <h1 className="text-2xl md:text-3xl font-medium font-serif text-foreground">Produse</h1>
+ <Button variant="brand"
+ asChild
+ className="rounded-lg py-2.5"
+ >
+ <Link to="/admin/products/new">
+ <Plus className="size-4" />
+ Adaugă produs
+ </Link>
+ </Button>
+ </div>
+
+ {actionError ? (
+ <Alert variant="destructive" className="mb-4">
+ <AlertDescription>{actionError}</AlertDescription>
+ </Alert>
+ ) : null}
+
+ {products.length === 0 ? (
+ <Empty className="gap-0 flex-initial rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-card p-12 text-center">
+ <p className="mb-4 text-muted-foreground">Nu există produse încă.</p>
+ <Button
+ asChild
+ variant="link"
+ className="gap-2 text-sm font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-400"
+ >
+ <Link to="/admin/products/new">
+ <Plus className="size-4" />
+ Adaugă primul produs
+ </Link>
+ </Button>
+ </Empty>
+ ) : (
+ <>
+ <div className="mb-4 grid gap-3 md:grid-cols-[1fr_auto_auto]">
+ <Input
+ type="search"
+ value={search}
+ onChange={(e) => {
+ setSearch(e.target.value);
+ setPage(0);
+ }}
+ placeholder="Caută după nume sau SKU..."
+ className="h-auto w-full rounded-lg px-3 py-2.5"
+ />
+ <OptionSelect
+ aria-label="Categorie"
+ value={categoryFilter}
+ onValueChange={(v) => {
+ setCategoryFilter(v);
+ setPage(0);
+ }}
+ className="rounded-lg px-3 py-2.5"
+ options={[
+ { value: '', label: 'Toate categoriile' },
+ ...categories.map((name) => ({ value: name, label: name })),
+ ]}
+ />
+ <OptionSelect
+ aria-label="Stare"
+ value={statusFilter}
+ onValueChange={(v) => {
+ setStatusFilter(v as StatusFilter);
+ setPage(0);
+ }}
+ className="rounded-lg px-3 py-2.5"
+ options={[
+ { value: 'visible', label: 'Toate (fără arhivate)' },
+ { value: 'active', label: 'Activ' },
+ { value: 'inactive', label: 'Inactiv' },
+ { value: 'archived', label: 'Arhivat' },
+ ]}
+ />
+ </div>
+
+ <div className="overflow-x-auto rounded-lg border border-border bg-card">
+ <Table className="w-full text-sm">
+ <TableHeader>
+ <TableRow className="bg-stone-50 dark:bg-stone-800 ">
+ <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
+ Imagine
+ </TableHead>
+ <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
+ Nume
+ </TableHead>
+ <TableHead className="hidden px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 md:table-cell">
+ Categorie
+ </TableHead>
+ <TableHead className="px-4 py-3 text-right font-medium text-stone-600 dark:text-stone-300 ">
+ Preț
+ </TableHead>
+ <TableHead className="hidden px-4 py-3 text-center font-medium text-stone-600 dark:text-stone-300 lg:table-cell">
+ Stoc
+ </TableHead>
+ <TableHead className="px-4 py-3 text-left font-medium text-stone-600 dark:text-stone-300 ">
+ Stare
+ </TableHead>
+ <TableHead className="px-4 py-3 text-right font-medium text-stone-600 dark:text-stone-300 ">
+ Acțiuni
+ </TableHead>
+ </TableRow>
+ </TableHeader>
+ <TableBody>
+ {visible.map((row) =>
+ row.kind === 'single'
+ ? renderProductRow(row.product)
+ : renderGroupRow(row),
+ )}
  {visible.length === 0 ? (
  <TableRow>
  <TableCell

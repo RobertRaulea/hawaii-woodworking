@@ -21,6 +21,12 @@ export const variantSizeLabel = (product: {
 }): string | undefined =>
   product.variantOptions?.find((option) => option.key === "size")?.value;
 
+const SIZE_AT_END =
+  /(\d+(?:[.,]\d+)?\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:cm|mm))\s*$/i;
+
+export const guessSizeLabel = (name: string): string | undefined =>
+  name.trim().match(SIZE_AT_END)?.[1]?.trim();
+
 export const withVariantSuffix = (name: string, label: string): string => {
   const trimmedName = name.trim();
   const trimmedLabel = label.trim();

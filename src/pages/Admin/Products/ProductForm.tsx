@@ -13,8 +13,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { OptionSelect } from '../../../components/OptionSelect';
+import { AdminDialog } from '../../../components/AdminDialog/AdminDialog';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/sonner';
+import { guessSizeLabel } from '../../../../shared/productVariants.utils';
 import { compressImages } from '../../../utils/imageCompression.utils';
 import { SITE_URL } from '../../../constants/site.constants';
 import {
@@ -63,6 +65,11 @@ export const ProductForm: React.FC = () => {
  const generateUploadUrl = useMutation(api.products.generateProductImageUploadUrl);
  const addVariant = useMutation(api.products.addVariant);
  const updateVariant = useMutation(api.products.updateVariant);
+ const linkVariant = useMutation(api.products.linkVariant);
+ const unlinkVariant = useMutation(api.products.unlinkVariant);
+ const setProductActive = useMutation(api.products.setProductActive);
+ const archiveProduct = useMutation(api.products.archiveProduct);
+ const restoreProduct = useMutation(api.products.restoreProduct);
 
  const variantGroup = useQuery(
  api.products.listVariantGroup,
@@ -83,6 +90,18 @@ export const ProductForm: React.FC = () => {
  Record<string, { size: string; price: string }>
  >({});
  const [savingRows, setSavingRows] = useState<Record<string, boolean>>({});
+ const [linkProductId, setLinkProductId] = useState('');
+ const [linkSize, setLinkSize] = useState('');
+ const [linkBusy, setLinkBusy] = useState(false);
+ const [dialogBusy, setDialogBusy] = useState(false);
+ const [archivingMember, setArchivingMember] = useState<{
+ _id: string;
+ name: string;
+ } | null>(null);
+ const [unlinkingMember, setUnlinkingMember] = useState<{
+ _id: string;
+ name: string;
+ } | null>(null);
 
  const {
  register,
@@ -343,6 +362,91 @@ export const ProductForm: React.FC = () => {
  }
  };
 
+ const linkableProducts = useMemo(
+ () =>
+ (catalog ?? [])
+ .filter(
+ (product) =>
+ product._id !== id &&
+ !product.variantGroupId &&
+ product.status !== 'archived',
+ )
+ .sort((a, b) => a.name.localeCompare(b.name)),
+ [catalog, id],
+ );
+
+ // Guess the source size once from the current product name.
+ useEffect(() => {
+ if (isEditing && existingProduct && !isGrouped && !sourceSize) {
+ const guess = guessSizeLabel(existingProduct.name);
+ if (guess) setSourceSize(guess);
+ }
+ }, [isEditing, existingProduct, isGrouped, sourceSize]);
+
+ const handleLinkVariant = async () => {
+ if (!id || !linkProductId) return;
+ setLinkBusy(true);
+ try {
+ await linkVariant({
+ sourceId: id as Id<'products'>,
+ productId: linkProductId as Id<'products'>,
+ sourceSizeLabel: isGrouped ? undefined : sourceSize,
+ sizeLabel: linkSize,
+ });
+ toast.success('Produs legat ca mărime.');
+ setLinkProductId('');
+ setLinkSize('');
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setLinkBusy(false);
+ }
+ };
+
+ const runMemberAction = async (
+ memberId: string,
+ action: () => Promise<unknown>,
+ success: string,
+ ) => {
+ setSavingRows((prev) => ({ ...prev, [memberId]: true }));
+ try {
+ await action();
+ toast.success(success);
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setSavingRows((prev) => ({ ...prev, [memberId]: false }));
+ }
+ };
+
+ const confirmArchiveMember = async () => {
+ if (!archivingMember) return;
+ setDialogBusy(true);
+ try {
+ await archiveProduct({ id: archivingMember._id as Id<'products'> });
+ toast.success('Produs arhivat.');
+ setArchivingMember(null);
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setDialogBusy(false);
+ }
+ };
+
+ const confirmUnlinkMember = async () => {
+ if (!unlinkingMember) return;
+ setDialogBusy(true);
+ try {
+ await unlinkVariant({ id: unlinkingMember._id as Id<'products'> });
+ toast.success('Produs scos din grup.');
+ setUnlinkingMember(null);
+ } catch (err) {
+ toast.error(variantErrorMessage(err));
+ } finally {
+ setDialogBusy(false);
+ }
+ };
+
  const isLoading = isEditing && catalog === undefined;
 
  const seoPreview = buildProductSeo(
@@ -374,6 +478,70 @@ export const ProductForm: React.FC = () => {
  </div>
  );
  }
+
+ const linkExistingSection = (
+ <div className="rounded-lg border border-border bg-card p-3">
+ <h4 className="text-sm font-semibold text-foreground">
+ Legă un produs existent
+ </h4>
+ <p className="mt-1 text-xs text-muted-foreground">
+ Produsul legat își păstrează prețul, stocul și istoricul.
+ </p>
+ <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+ <div>
+ <Label htmlFor="linkProduct">Produs</Label>
+ <OptionSelect
+ id="linkProduct"
+ wrapperClassName="mt-1 w-full"
+ className="rounded-lg px-3 py-2.5"
+ value={linkProductId}
+ onValueChange={(value) => {
+ setLinkProductId(value);
+ const guess = guessSizeLabel(
+ linkableProducts.find((product) => product._id === value)
+ ?.name ?? '',
+ );
+ setLinkSize(guess ?? '');
+ }}
+ options={[
+ { value: '', label: 'Alege un produs' },
+ ...linkableProducts.map((product) => ({
+ value: product._id,
+ label: `${product.name}${product.sku ? ` — ${product.sku}` : ''}`,
+ })),
+ ]}
+ />
+ </div>
+ <div>
+ <Label htmlFor="linkSize">Mărime</Label>
+ <Input
+ id="linkSize"
+ type="text"
+ className="mt-1 h-auto w-full rounded-lg px-3 py-2.5"
+ placeholder="ex. 15x20 cm"
+ value={linkSize}
+ onChange={(e) => setLinkSize(e.target.value)}
+ />
+ </div>
+ <div className="flex items-end">
+ <Button
+ type="button"
+ variant="outline"
+ disabled={
+ linkBusy ||
+ !linkProductId ||
+ !linkSize.trim() ||
+ (!isGrouped && !sourceSize.trim())
+ }
+ onClick={handleLinkVariant}
+ className="rounded-lg px-4 py-2 text-sm"
+ >
+ {linkBusy ? 'Se leagă...' : 'Leagă ca mărime'}
+ </Button>
+ </div>
+ </div>
+ </div>
+ );
 
  if (isEditing && !existingProduct) {
  return (
@@ -550,6 +718,7 @@ export const ProductForm: React.FC = () => {
  {variantBusy ? 'Se adaugă...' : 'Adaugă mărime'}
  </Button>
  </div>
+ {linkExistingSection}
  </>
  )}
 
@@ -625,7 +794,7 @@ export const ProductForm: React.FC = () => {
  : 'Activ'}
  </Badge>
  </div>
- <div className="flex items-center gap-2">
+ <div className="flex flex-wrap items-center gap-2">
  <Button
  type="button"
  variant="outline"
@@ -645,6 +814,66 @@ export const ProductForm: React.FC = () => {
  <Link to={`/admin/products/${member._id}`}>Editează</Link>
  </Button>
  )}
+ {member.status === 'archived' ? (
+ <Button
+ type="button"
+ variant="ghost"
+ disabled={saving}
+ onClick={() =>
+ runMemberAction(
+ member._id,
+ () =>
+ restoreProduct({
+ id: member._id as Id<'products'>,
+ }),
+ 'Produs restaurat.',
+ )
+ }
+ className="px-2 text-sm"
+ >
+ Restaurează
+ </Button>
+ ) : (
+ <>
+ <Button
+ type="button"
+ variant="ghost"
+ disabled={saving}
+ onClick={() =>
+ runMemberAction(
+ member._id,
+ () =>
+ setProductActive({
+ id: member._id as Id<'products'>,
+ active: member.status !== 'active',
+ }),
+ 'Stare actualizată.',
+ )
+ }
+ className="px-2 text-sm"
+ >
+ {member.status === 'active' ? 'Dezactivează' : 'Activează'}
+ </Button>
+ <Button
+ type="button"
+ variant="ghost"
+ disabled={saving}
+ onClick={() => setArchivingMember(member)}
+ className="px-2 text-sm text-amber-800 hover:bg-amber-50 hover:text-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/60"
+ >
+ Arhivează
+ </Button>
+ </>
+ )}
+ <Button
+ type="button"
+ variant="ghost"
+ disabled={saving}
+ onClick={() => setUnlinkingMember(member)}
+ className="px-2 text-sm text-red-600 hover:bg-red-50 hover:text-red-600 dark:text-red-400 dark:hover:bg-red-950/50"
+ >
+ Scoate din grup
+ </Button>
  </div>
  </div>
  );
@@ -695,6 +924,7 @@ export const ProductForm: React.FC = () => {
  </Link>
  .
  </p>
+ {linkExistingSection}
  </>
  )}
  </div>
@@ -999,6 +1229,66 @@ export const ProductForm: React.FC = () => {
  </Button>
  </div>
  </form>
+
+ {archivingMember ? (
+ <AdminDialog
+ title="Arhivează produs"
+ onClose={() => setArchivingMember(null)}
+ >
+ <p className="text-sm leading-6 text-stone-600 dark:text-stone-300 ">
+ Arhivezi „{archivingMember.name}”? Produsul dispare din magazin și
+ POS, iar stocul rămas devine informativ.
+ </p>
+ <div className="mt-5 flex justify-end gap-2">
+ <Button
+ type="button"
+ variant="ghost"
+ onClick={() => setArchivingMember(null)}
+ className="rounded-lg px-4 py-2.5 text-sm font-medium text-stone-600 dark:text-stone-300 "
+ >
+ Anulează
+ </Button>
+ <Button
+ type="button"
+ disabled={dialogBusy}
+ onClick={confirmArchiveMember}
+ className="rounded-lg px-4 py-2.5 text-sm font-semibold"
+ >
+ {dialogBusy ? 'Se arhivează...' : 'Arhivează'}
+ </Button>
+ </div>
+ </AdminDialog>
+ ) : null}
+
+ {unlinkingMember ? (
+ <AdminDialog
+ title="Scoate din grup"
+ onClose={() => setUnlinkingMember(null)}
+ >
+ <p className="text-sm leading-6 text-stone-600 dark:text-stone-300 ">
+ Scoți „{unlinkingMember.name}" din grupul de mărimi? Produsul devine
+ din nou un produs separat, cu prețul, stocul și istoricul lui.
+ </p>
+ <div className="mt-5 flex justify-end gap-2">
+ <Button
+ type="button"
+ variant="ghost"
+ onClick={() => setUnlinkingMember(null)}
+ className="rounded-lg px-4 py-2.5 text-sm font-medium text-stone-600 dark:text-stone-300 "
+ >
+ Anulează
+ </Button>
+ <Button
+ type="button"
+ disabled={dialogBusy}
+ onClick={confirmUnlinkMember}
+ className="rounded-lg px-4 py-2.5 text-sm font-semibold"
+ >
+ {dialogBusy ? 'Se scoate...' : 'Scoate din grup'}
+ </Button>
+ </div>
+ </AdminDialog>
+ ) : null}
  </section>
  );
 };

@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, internalMutation, internalQuery } from "./_generated/server";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin, requirePermission } from "./lib/auth";
 import { resolveImageUrls } from "./lib/storage";
@@ -451,6 +451,44 @@ const suffixedLocalizedNames = (
       : product.name_de,
 });
 
+// Groups `source` in place when it is not grouped yet, or returns its
+// existing group members. Requires the source-size label only when grouping.
+const ensureVariantGroup = async (
+  ctx: MutationCtx,
+  source: Doc<"products">,
+  sourceSizeLabel: string | undefined,
+) => {
+  if (source.variantGroupId) {
+    return {
+      groupId: source.variantGroupId,
+      members: await variantGroupMembers(ctx, source.variantGroupId),
+      sourceOptions: source.variantOptions,
+    };
+  }
+  if (!sourceSizeLabel) {
+    throw new ConvexError(
+      "Completează mărimea produsului existent înainte de a adăuga alta.",
+    );
+  }
+  const groupId = source._id;
+  const sourceOptions = [{ key: "size" as const, value: sourceSizeLabel }];
+  await ctx.db.patch(source._id, {
+    variantGroupId: groupId,
+    variantOptions: sourceOptions,
+    variantPosition: 0,
+    ...suffixedLocalizedNames(source, (name) =>
+      withVariantSuffix(name, sourceSizeLabel),
+    ),
+  });
+  return {
+    groupId,
+    members: [
+      { ...source, variantOptions: sourceOptions, variantPosition: 0 },
+    ],
+    sourceOptions,
+  };
+};
+
 export const addVariant = mutation({
   args: {
     sourceId: v.id("products"),
@@ -472,30 +510,11 @@ export const addVariant = mutation({
       throw new ConvexError("Produsul sursă nu există sau este arhivat.");
     }
 
-    let members: Doc<"products">[];
-    let groupId: Id<"products">;
-    let sourceOptions = source.variantOptions;
-    if (!source.variantGroupId) {
-      if (!sourceLabel) {
-        throw new ConvexError(
-          "Completează mărimea produsului existent înainte de a adăuga alta.",
-        );
-      }
-      groupId = sourceId;
-      sourceOptions = [{ key: "size", value: sourceLabel }];
-      await ctx.db.patch(sourceId, {
-        variantGroupId: groupId,
-        variantOptions: sourceOptions,
-        variantPosition: 0,
-        ...suffixedLocalizedNames(source, (name) =>
-          withVariantSuffix(name, sourceLabel),
-        ),
-      });
-      members = [{ ...source, variantOptions: sourceOptions, variantPosition: 0 }];
-    } else {
-      groupId = source.variantGroupId;
-      members = await variantGroupMembers(ctx, groupId);
-    }
+    const { groupId, members, sourceOptions } = await ensureVariantGroup(
+      ctx,
+      source,
+      sourceLabel,
+    );
 
     assertSizeLabelFree(members, label);
 
@@ -560,6 +579,87 @@ export const updateVariant = mutation({
       update.price = normalizeVariantPrice(price);
     }
     await ctx.db.patch(id, update);
+    return id;
+  },
+});
+
+export const linkVariant = mutation({
+  args: {
+    sourceId: v.id("products"),
+    productId: v.id("products"),
+    sourceSizeLabel: v.optional(v.string()),
+    sizeLabel: v.string(),
+  },
+  handler: async (
+    ctx,
+    { sourceId, productId, sourceSizeLabel, sizeLabel },
+  ) => {
+    await requireAdmin(ctx);
+    const label = normalizeSizeLabel(sizeLabel);
+    const sourceLabel =
+      sourceSizeLabel === undefined
+        ? undefined
+        : normalizeSizeLabel(sourceSizeLabel);
+    if (sourceId === productId) {
+      throw new ConvexError("Alege un alt produs de legat.");
+    }
+
+    const [source, product] = await Promise.all([
+      ctx.db.get(sourceId),
+      ctx.db.get(productId),
+    ]);
+    if (!source || source.archivedAt) {
+      throw new ConvexError("Produsul sursă nu există sau este arhivat.");
+    }
+    if (!product || product.archivedAt) {
+      throw new ConvexError("Produsul de legat nu există sau este arhivat.");
+    }
+    if (product.variantGroupId) {
+      throw new ConvexError(
+        "Produsul face deja parte dintr-un grup de mărimi.",
+      );
+    }
+
+    const { groupId, members } = await ensureVariantGroup(
+      ctx,
+      source,
+      sourceLabel,
+    );
+    assertSizeLabelFree(members, label);
+
+    await ctx.db.patch(productId, {
+      variantGroupId: groupId,
+      variantOptions: [{ key: "size", value: label }],
+      variantPosition:
+        Math.max(0, ...members.map((member) => member.variantPosition ?? 0)) +
+        1,
+      ...suffixedLocalizedNames(product, (name) =>
+        withVariantSuffix(name, label),
+      ),
+    });
+    return productId;
+  },
+});
+
+export const unlinkVariant = mutation({
+  args: { id: v.id("products") },
+  handler: async (ctx, { id }) => {
+    await requireAdmin(ctx);
+    const product = await ctx.db.get(id);
+    if (!product || !product.variantGroupId) {
+      throw new ConvexError("Produsul nu face parte dintr-un grup de mărimi.");
+    }
+    const clear = {
+      variantGroupId: undefined,
+      variantOptions: undefined,
+      variantPosition: undefined,
+    };
+    await ctx.db.patch(id, clear);
+    const remaining = (await variantGroupMembers(ctx, product.variantGroupId))
+      .filter((member) => member._id !== id);
+    if (remaining.length === 1) {
+      await ctx.db.patch(remaining[0]._id, clear);
+    }
     return id;
   },
 });
