@@ -892,3 +892,83 @@ it("atelier vede Pregătire comenzi, nu Comenzi; seller nu vede niciuna", async 
   assert.ok(!sellerLabels.includes("Pregătire comenzi"));
   assert.ok(!sellerLabels.includes("Comenzi"));
 });
+
+it("FulfillmentDetail afișează telefonul ca link tel: și blochează ambalarea ramburs neconfirmat", async () => {
+ staff = staffAtelier;
+ detailData = fulfillmentDetail({
+ paymentMethod: "cod",
+ phoneConfirmationRequired: true,
+ recipientPhone: "0740 123 456",
+ phoneNoAnswerCount: 0,
+ checklist: [{ productId: "magnet" as Id<"products">, checked: true }],
+ });
+ setup();
+ render(
+ <MemoryRouter initialEntries={[`/admin/fulfillment/${orderId}`]}>
+ <Routes>
+ <Route path="/admin/fulfillment/:id" element={<FulfillmentDetail />} />
+ </Routes>
+ </MemoryRouter>,
+ );
+ const callLinks = await screen.findAllByRole("link", {
+ name: "Sună clientul",
+ });
+ assert.ok(callLinks.length >= 1);
+ assert.equal(
+ callLinks[0].getAttribute("href"),
+ "tel:0740123456",
+ );
+ const pack = screen.getByRole("button", { name: "Marchează ambalată" });
+ assert.ok((pack as HTMLButtonElement).disabled);
+ assert.ok(screen.getByText(/Confirmă telefonic înainte de ambalare/));
+});
+
+it('butonul „Confirmat telefonic" trimite outcome confirmed', async () => {
+ const user = userEvent.setup();
+ staff = staffAtelier;
+ detailData = fulfillmentDetail({
+ paymentMethod: "cod",
+ phoneConfirmationRequired: true,
+ recipientPhone: "0740123456",
+ phoneNoAnswerCount: 1,
+ });
+ setup();
+ render(
+ <MemoryRouter initialEntries={[`/admin/fulfillment/${orderId}`]}>
+ <Routes>
+ <Route path="/admin/fulfillment/:id" element={<FulfillmentDetail />} />
+ </Routes>
+ </MemoryRouter>,
+ );
+ await user.click(
+ await screen.findByRole("button", { name: "Confirmat telefonic" }),
+ );
+ await waitFor(() => assert.equal(mutation.mock.callCount(), 1));
+ assert.equal(
+ getFunctionName(mutation.mock.calls[0].arguments[0] as never),
+ "fulfillment:recordPhoneCall",
+ );
+ assert.equal(
+ (mutation.mock.calls[0].arguments[1] as { outcome: string }).outcome,
+ "confirmed",
+ );
+ assert.ok(screen.getByText(/Nu a răspuns de 1 dată/));
+});
+
+it('FulfillmentQueue afișează insigna „De confirmat telefonic" pentru ramburs', async () => {
+ staff = staffAtelier;
+ queueData = [
+ queueRow({
+ paymentMethod: "cod",
+ needsPhoneConfirmation: true,
+ }),
+ ];
+ restockData = [];
+ setup();
+ render(
+ <MemoryRouter>
+ <FulfillmentQueue />
+ </MemoryRouter>,
+ );
+ await screen.findByText("De confirmat telefonic");
+});

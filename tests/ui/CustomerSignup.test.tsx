@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { getFunctionName } from 'convex/server';
 import type { ShippingFormData } from '../../src/types/shipping.types';
 
 let clerkSignedIn = false;
@@ -23,6 +24,7 @@ const data: ShippingFormData = {
 mock.module('@clerk/clerk-react', { namedExports: {
   useAuth: () => ({ isLoaded: true, isSignedIn: clerkSignedIn }),
   useUser: () => ({ isLoaded: true, isSignedIn: clerkSignedIn, user: null }),
+  useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
   useSignUp: () => ({
     isLoaded: true,
     setActive: async () => { clerkSignedIn = true; },
@@ -42,7 +44,10 @@ mock.module('@clerk/clerk-react', { namedExports: {
 mock.module('convex/react', { namedExports: {
   useConvexAuth: () => ({ isAuthenticated: convexAuthenticated, isLoading: false }),
   useQuery: () => undefined,
-  useMutation: () => async () => { saveCalls++; },
+  useMutation: (ref: unknown) =>
+    getFunctionName(ref as never) === 'customers:checkEmailAccount'
+      ? async () => ({ hasAccount: false })
+      : async () => { saveCalls++; },
   useAction: () => async () => { throw new Error('Not expected before payment click'); },
 } });
 mock.module('../../src/context/CartContext.tsx', { namedExports: {
@@ -96,7 +101,8 @@ test('duplicate email stays on signup and explains that an existing account must
   duplicateEmail = true;
   render(tree);
   fireEvent.click(screen.getByRole('button', { name: 'Continuă spre plată' }));
-  await screen.findByText(/Există deja un cont cu acest email/);
+  await screen.findByText(/Emailul aparține unui cont/);
+  assert.ok(screen.getByRole('button', { name: 'Trimite cod' }));
   assert.equal(savedData, null);
   assert.equal(saveCalls, 0);
 });

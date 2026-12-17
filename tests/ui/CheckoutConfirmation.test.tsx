@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import type { RequestForQueries } from 'convex/react';
+import { getFunctionName } from 'convex/server';
 import type { ShippingFormData } from '../../src/types/shipping.types';
 
 type Confirmation = { state: 'pending' | 'confirmed' | 'review' | 'cancelled' };
@@ -32,7 +33,10 @@ mock.module('convex/react', { namedExports: {
     return Object.keys(queries).length ? { data: result } : {};
   },
   useAction: () => action,
-  useMutation: () => saveProfile,
+  useMutation: (ref: unknown) =>
+    getFunctionName(ref as never) === 'customers:checkEmailAccount'
+      ? async () => ({ hasAccount: false })
+      : saveProfile,
   useQuery: () => undefined,
   useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }),
 } });
@@ -40,6 +44,7 @@ mock.module('@clerk/clerk-react', { namedExports: {
   useAuth: () => ({ isLoaded: true, isSignedIn: clerkSignedIn }),
   useUser: () => ({ isLoaded: true, isSignedIn: clerkSignedIn, user: null }),
   useSignUp: () => ({ isLoaded: true, signUp: null, setActive: async () => {} }),
+  useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
 } });
 mock.module('../../src/utils/environment.utils.ts', { namedExports: {
   getAppEnvironment: () => appEnv,

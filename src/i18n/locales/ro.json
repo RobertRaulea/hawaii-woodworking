@@ -400,5 +400,13 @@
     "title": "Conectează-te la contul tău",
     "subtitle": "Folosește contul tău existent pentru a finaliza comanda mai rapid.",
     "continueWithout": "Continuă fără cont →"
+  },
+  "orderLink": {
+    "invalidTitle": "Link invalid",
+    "invalidMessage": "Acest link nu este valid sau a expirat. Dacă ai nevoie de ajutor, contactează-ne.",
+    "backHome": "Înapoi la pagina principală",
+    "packedMessage": "Comanda este deja ambalată pentru expediere și nu mai poate fi anulată online. Contactează-ne urgent dacă vrei să o modifici:",
+    "shipping": "Transport",
+    "codFee": "Taxă ramburs"
   }
 }

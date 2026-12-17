@@ -31,6 +31,7 @@ export const PRIVATE_PATH_PREFIXES = [
   '/login',
   '/my-orders',
   '/thank-you',
+  '/order',
 ] as const;
 
 export const PUBLIC_PATHS = [

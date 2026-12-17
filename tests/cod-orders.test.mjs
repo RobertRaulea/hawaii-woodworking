@@ -107,6 +107,40 @@ test('non-RO country rejected', async () => {
   );
 });
 
+test('guest COD on an existing guest row leaves it unchanged and snapshots submitted data', async () => {
+  const db = fixture();
+  db.seed('customers', 'customer-1', {
+    email: 'buyer@example.test',
+    phone: '+40700000000',
+    firstName: 'Original',
+    lastName: 'Buyer',
+    shippingAddress: address,
+    billingAddress: address,
+    newsletter: true,
+    newsletterConsentAt: 123,
+    isRegistered: false,
+    createdAt: 1,
+  });
+  const before = await db.ctx.db.get('customer-1');
+  db.identity(null);
+  const submitted = {
+    email: 'buyer@example.test', phone: '+40799999999',
+    firstName: 'Submitted', lastName: 'Name',
+    shippingAddress: { ...address, street: 'New Street 9' },
+    billingAddress: { ...address, street: 'New Billing 9' },
+    newsletter: false,
+  };
+  const { orderId } = await db.run(placeCodOrder, args({ customer: submitted }));
+  assert.deepEqual(await db.ctx.db.get('customer-1'), before);
+  const order = await db.ctx.db.get(orderId);
+  assert.equal(order.customerId, 'customer-1');
+  assert.equal(order.shipping.firstName, 'Submitted');
+  assert.equal(order.shipping.phone, '+40799999999');
+  assert.equal(order.shipping.address.street, 'New Street 9');
+  assert.equal(order.billing.firstName, 'Submitted');
+  assert.equal(order.billing.address.street, 'New Billing 9');
+});
+
 test('COD delivery sets paymentConfirmedAt', async () => {
   const db = fixture(); // default admin identity
   const { orderId } = await db.run(placeCodOrder, args());

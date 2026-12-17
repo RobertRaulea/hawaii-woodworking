@@ -42,6 +42,7 @@ const guestSessionData: ShippingFormData = {
 
 mock.module('@clerk/clerk-react', { namedExports: {
   useAuth: () => ({ isLoaded: true, isSignedIn: clerkSignedIn }),
+  useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
   useSignUp: () => ({
     isLoaded: true,
     setActive: async () => {},

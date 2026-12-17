@@ -400,5 +400,13 @@
     "title": "Melde dich bei deinem Konto an",
     "subtitle": "Nutze dein bestehendes Konto, um schneller zu bezahlen.",
     "continueWithout": "Ohne Konto fortfahren →"
+  },
+  "orderLink": {
+    "invalidTitle": "Ungültiger Link",
+    "invalidMessage": "Dieser Link ist ungültig oder abgelaufen. Wenn du Hilfe brauchst, kontaktiere uns.",
+    "backHome": "Zurück zur Startseite",
+    "packedMessage": "Deine Bestellung ist bereits für den Versand verpackt und kann nicht mehr online storniert werden. Kontaktiere uns dringend, wenn du sie ändern möchtest:",
+    "shipping": "Versand",
+    "codFee": "Nachnahmegebühr"
   }
 }

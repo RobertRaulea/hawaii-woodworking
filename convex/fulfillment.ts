@@ -7,7 +7,12 @@ import { requirePermission } from "./lib/auth";
 import { resolveStaffUserId } from "./lib/directory";
 import { hasPermission } from "./lib/permissions";
 import { requestIdIsValid } from "./lib/inventory.utils";
-import { fulfillmentState, isFulfillEligible } from "./lib/orders.utils";
+import {
+  fulfillmentState,
+  isFulfillEligible,
+  needsPhoneConfirmation,
+  resolveOrderPhone,
+} from "./lib/orders.utils";
 
 const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
 
@@ -269,6 +274,129 @@ export const addNote = mutation({
   },
 });
 
+const phoneCallKinds = {
+  confirmed: "phone_confirmed",
+  no_answer: "phone_no_answer",
+  withdrawn: "phone_unconfirmed",
+} as const;
+
+export const recordPhoneCall = mutation({
+  args: {
+    requestId: v.string(),
+    orderId: v.id("orders"),
+    outcome: v.union(
+      v.literal("confirmed"),
+      v.literal("no_answer"),
+      v.literal("withdrawn"),
+    ),
+  },
+  handler: async (ctx, { requestId, orderId, outcome }) => {
+    const staff = await requirePermission(ctx, "orders.fulfill");
+    const kind = phoneCallKinds[outcome];
+    const previous = await replay(
+      ctx,
+      requestId,
+      staff.identity.subject,
+      kind,
+      orderId,
+    );
+    if (previous) return ctx.db.get(orderId);
+    const order = await getOrderOrThrow(ctx, orderId);
+    const isAdmin = hasPermission(staff.role, "orders.manage");
+    if (order.paymentMethod !== "cod")
+      throw new ConvexError(
+        "Confirmarea telefonică se aplică doar comenzilor ramburs.",
+      );
+    if (order.fulfillmentStatus !== "preparing")
+      throw new ConvexError("Comanda nu este în pregătire.");
+    if (order.assignedTo !== staff.identity.subject && !isAdmin)
+      throw new ConvexError("Doar operatorul care a preluat comanda o poate modifica.");
+    if (order.phoneConfirmedAt && outcome !== "withdrawn")
+      throw new ConvexError("Comanda este deja confirmată telefonic.");
+    if (!order.phoneConfirmedAt && outcome === "withdrawn")
+      throw new ConvexError("Comanda nu este confirmată telefonic.");
+    if (outcome === "confirmed")
+      await ctx.db.patch(orderId, {
+        phoneConfirmedAt: Date.now(),
+        phoneConfirmedBy: staff.identity.subject,
+      });
+    else if (outcome === "withdrawn")
+      await ctx.db.patch(orderId, {
+        phoneConfirmedAt: undefined,
+        phoneConfirmedBy: undefined,
+      });
+    await insertEvent(ctx, {
+      orderId,
+      requestId,
+      actorId: staff.identity.subject,
+      kind,
+    });
+    return ctx.db.get(orderId);
+  },
+});
+
+// COD invoices are issued on demand: an operator asks after the phone
+// confirmation, and the scheduled action talks to Oblio. The order id is the
+// Oblio idempotency key, so a retried request cannot duplicate the invoice.
+export const requestInvoice = mutation({
+  args: { requestId: v.string(), orderId: v.id("orders") },
+  handler: async (ctx, { requestId, orderId }) => {
+    const staff = await requirePermission(ctx, "orders.fulfill");
+    const previous = await replay(
+      ctx,
+      requestId,
+      staff.identity.subject,
+      "invoice_requested",
+      orderId,
+    );
+    if (previous) return ctx.db.get(orderId);
+    const order = await getOrderOrThrow(ctx, orderId);
+    const isAdmin = hasPermission(staff.role, "orders.manage");
+    if (order.assignedTo !== staff.identity.subject && !isAdmin)
+      throw new ConvexError(
+        "Doar operatorul care a preluat comanda o poate modifica.",
+      );
+    if (order.paymentMethod !== "cod")
+      throw new ConvexError(
+        "Facturarea din aplicație este doar pentru comenzile ramburs.",
+      );
+    if (order.status === "cancelled" || order.status === "returned")
+      throw new ConvexError(
+        "O comandă anulată sau returnată nu mai emite factură din aplicație.",
+      );
+    if (!order.phoneConfirmedAt)
+      throw new ConvexError(
+        "Confirmă telefonic comanda înainte de a emite factura.",
+      );
+    if (
+      order.invoiceId !== undefined ||
+      order.invoiceStatus === "issued" ||
+      order.invoiceStatus === "simulated"
+    )
+      throw new ConvexError("Factura a fost deja emisă pentru această comandă.");
+    if (
+      order.invoiceStatus === "issuing" &&
+      order.invoiceAttemptAt !== undefined &&
+      Date.now() - order.invoiceAttemptAt <= 15 * 60 * 1000
+    )
+      throw new ConvexError("Emiterea facturii este deja în curs.");
+    await ctx.db.patch(orderId, {
+      invoiceStatus: "issuing",
+      invoiceAttemptAt: Date.now(),
+    });
+    await insertEvent(ctx, {
+      orderId,
+      requestId,
+      actorId: staff.identity.subject,
+      kind: "invoice_requested",
+    });
+    await ctx.scheduler.runAfter(0, internal.postPayment.issueCodInvoice, {
+      orderId,
+    });
+    return ctx.db.get(orderId);
+  },
+});
+
 export const markPacked = mutation({
   args: { requestId: v.string(), orderId: v.id("orders") },
   handler: async (ctx, { requestId, orderId }) => {
@@ -290,6 +418,10 @@ export const markPacked = mutation({
     if (!(order.checklist ?? []).every((entry) => entry.checked))
       throw new ConvexError(
         "Bifează toate produsele înainte de ambalare.",
+      );
+    if (needsPhoneConfirmation(order))
+      throw new ConvexError(
+        "Confirmă telefonic comanda ramburs înainte de ambalare.",
       );
     await ctx.db.patch(orderId, {
       fulfillmentStatus: "packed",
@@ -447,6 +579,9 @@ export const queue = query({
           awb: order.awb,
           carrier: order.carrier,
           paymentMethod: order.paymentMethod,
+          needsPhoneConfirmation:
+            needsPhoneConfirmation(order) &&
+            (s === "ready" || s === "preparing"),
         };
       }),
     );
@@ -511,6 +646,13 @@ export const get = query({
       paymentMethod: order.paymentMethod,
       checklist: order.checklist ?? [],
       recipient: shipping,
+      recipientPhone: resolveOrderPhone(order, customer),
+      phoneConfirmedAt: order.phoneConfirmedAt,
+      phoneConfirmedBy: order.phoneConfirmedBy,
+      phoneNoAnswerCount: events.filter(
+        (event) => event.kind === "phone_no_answer",
+      ).length,
+      phoneConfirmationRequired: order.paymentMethod === "cod",
       awb: order.awb,
       carrier: order.carrier,
       assignedAt: order.assignedAt,
@@ -519,7 +661,10 @@ export const get = query({
       deliveredAt: order.deliveredAt,
       note: undefined,
       events: events.sort((a, b) => a.createdAt - b.createdAt),
+      invoiceId: order.invoiceId,
       invoicePdfUrl: order.invoicePdfUrl,
+      invoiceStatus: order.invoiceStatus,
+      invoiceAttemptAt: order.invoiceAttemptAt,
     };
   },
 });

@@ -2,7 +2,7 @@ import type React from "react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "convex/react";
-import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Phone, Printer } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useStaffAccess } from "../../../hooks/useStaffAccess";
@@ -11,6 +11,7 @@ import { useAdminQuery } from "../../../hooks/useAdminQuery";
 import { useOrderAction } from "../../../hooks/useOrderAction";
 import { AdminDialog } from "../../../components/AdminDialog/AdminDialog";
 import { CancelOrderDialog } from "../../../components/CancelOrderDialog/CancelOrderDialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,6 +47,12 @@ const EVENT_LABELS: Record<FulfillmentEvent["kind"], string> = {
  cancelled: "Anulată",
  return_requested: "Retur cerut",
  returned: "Returnată",
+ invoice_resolved: "Factură rezolvată",
+ invoice_requested: "Emitere factură solicitată",
+ refund_confirmed: "Rambursare confirmată",
+ phone_confirmed: "Confirmat telefonic",
+ phone_no_answer: "Clientul nu răspunde",
+ phone_unconfirmed: "Confirmare telefonică retrasă",
 };
 
 const formatDate = (timestamp: number): string =>
@@ -128,6 +135,20 @@ export const FulfillmentDetail: React.FC = () => {
  const shipFormValid = AWB_PATTERN.test(awb.trim()) && carrierValid;
  const allChecked =
  order.checklist.length > 0 && order.checklist.every((line) => line.checked);
+ const phoneUnconfirmed =
+ order.phoneConfirmationRequired && !order.phoneConfirmedAt;
+ const invoiceDone =
+ order.invoiceId !== undefined ||
+ order.invoiceStatus === "issued" ||
+ order.invoiceStatus === "simulated";
+ const invoiceIssuingFresh =
+ order.invoiceStatus === "issuing" &&
+ order.invoiceAttemptAt !== undefined &&
+ Date.now() - order.invoiceAttemptAt <= 15 * 60 * 1000;
+ const canRequestInvoice =
+ order.paymentMethod === "cod" &&
+ order.phoneConfirmedAt !== undefined &&
+ !invoiceDone;
  const quantityOf = (productId: Id<"products">) =>
  order.items.find((item) => item.productId === productId)?.quantity ?? 0;
  const eligibleStaff = (Array.isArray(directory.data) ? directory.data : [])
@@ -247,6 +268,122 @@ export const FulfillmentDetail: React.FC = () => {
  <p className="text-sm text-stone-700 dark:text-stone-300 ">
  {order.recipient.address.country}
  </p>
+ {order.recipientPhone ? (
+ <a
+ href={`tel:${order.recipientPhone.replace(/[^\d+]/g, "")}`}
+ aria-label="Sună clientul"
+ className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+ >
+ <Phone className="size-4" aria-hidden="true" />
+ {order.recipientPhone}
+ </a>
+ ) : (
+ <p className="mt-1 text-sm text-muted-foreground">Telefon lipsă</p>
+ )}
+ </CardContent>
+ </Card>
+ ) : null}
+
+ {order.phoneConfirmationRequired ? (
+ <Card className="rounded-lg">
+ <CardContent className="p-5">
+ <h2 className="text-lg font-semibold text-stone-800 dark:text-stone-100 ">
+ Confirmare telefonică
+ </h2>
+ <div className="mt-3 flex flex-wrap items-center gap-2">
+ {order.phoneConfirmedAt ? (
+ <Badge variant="success" className="px-2.5 py-0.5 text-xs font-medium">
+ Confirmat de{" "}
+ {order.phoneConfirmedBy ? userLabel(order.phoneConfirmedBy) : "operator"}
+ {" "}la {formatDate(order.phoneConfirmedAt)}
+ </Badge>
+ ) : (
+ <Badge variant="warning" className="px-2.5 py-0.5 text-xs font-medium">
+ De confirmat
+ </Badge>
+ )}
+ {order.phoneNoAnswerCount > 0 ? (
+ <span className="text-xs text-muted-foreground">
+ Nu a răspuns de {order.phoneNoAnswerCount}{" "}
+ {order.phoneNoAnswerCount === 1 ? "dată" : "ori"}
+ </span>
+ ) : null}
+ </div>
+ {order.recipientPhone ? (
+ <Button
+ asChild
+ variant="outline"
+ className="mt-3 w-full gap-1.5 rounded-lg md:w-auto"
+ >
+ <a
+ href={`tel:${order.recipientPhone.replace(/[^\d+]/g, "")}`}
+ aria-label="Sună clientul"
+ >
+ <Phone className="size-4" aria-hidden="true" />
+ Sună clientul
+ </a>
+ </Button>
+ ) : null}
+ {order.state === "ready" ? (
+ <p className="mt-3 text-sm text-muted-foreground">
+ Preia comanda pentru a confirma telefonic.
+ </p>
+ ) : null}
+ {order.state === "preparing" &&
+ (order.assignedToMe || isAdmin) ? (
+ <div className="mt-3 flex flex-col gap-2 md:flex-row">
+ {order.phoneConfirmedAt ? (
+ <Button
+ type="button"
+ variant="outline"
+ disabled={!canAct}
+ onClick={() =>
+ void controller.start({
+ kind: "phone_unconfirmed",
+ outcome: "withdrawn",
+ orderId: order._id,
+ })
+ }
+ className="rounded-lg"
+ >
+ Retrage confirmarea
+ </Button>
+ ) : (
+ <>
+ <Button
+ variant="brand"
+ type="button"
+ disabled={!canAct}
+ onClick={() =>
+ void controller.start({
+ kind: "phone_confirmed",
+ outcome: "confirmed",
+ orderId: order._id,
+ })
+ }
+ className="rounded-lg"
+ >
+ Confirmat telefonic
+ </Button>
+ <Button
+ type="button"
+ variant="outline"
+ disabled={!canAct}
+ onClick={() =>
+ void controller.start({
+ kind: "phone_no_answer",
+ outcome: "no_answer",
+ orderId: order._id,
+ })
+ }
+ className="rounded-lg"
+ >
+ Nu răspunde
+ </Button>
+ </>
+ )}
+ </div>
+ ) : null}
  </CardContent>
  </Card>
  ) : null}
@@ -365,10 +502,12 @@ export const FulfillmentDetail: React.FC = () => {
  </Button>
  <Button variant="brand"
  type="button"
- disabled={!canAct || heldByOther || !allChecked}
+ disabled={!canAct || heldByOther || !allChecked || phoneUnconfirmed}
  title={
  !allChecked
  ? "Bifează toate produsele înainte de ambalare."
+ : phoneUnconfirmed
+ ? "Confirmă telefonic înainte de ambalare."
  : undefined
  }
  onClick={() =>
@@ -381,6 +520,11 @@ export const FulfillmentDetail: React.FC = () => {
  >
  Marchează ambalată
  </Button>
+ {phoneUnconfirmed ? (
+ <p className="w-full text-xs text-muted-foreground">
+ Confirmă telefonic înainte de ambalare.
+ </p>
+ ) : null}
  </>
  ) : null}
  {order.state === "packed" ? (
@@ -407,6 +551,37 @@ export const FulfillmentDetail: React.FC = () => {
  >
  Marchează livrată
  </Button>
+ ) : null}
+ {canRequestInvoice ? (
+ <Button
+ type="button"
+ variant="outline"
+ disabled={
+ !canAct ||
+ heldByOther ||
+ invoiceIssuingFresh ||
+ (!order.assignedToMe && !isAdmin)
+ }
+ onClick={() =>
+ void controller.start({
+ kind: "invoice_requested",
+ orderId: order._id,
+ })
+ }
+ className="rounded-lg"
+ >
+ {invoiceIssuingFresh
+ ? "Se emite factura…"
+ : order.invoiceStatus === "failed"
+ ? "Reîncearcă emiterea facturii"
+ : "Emite factura"}
+ </Button>
+ ) : null}
+ {canRequestInvoice && order.invoiceStatus === "failed" ? (
+ <p className="w-full text-xs text-muted-foreground">
+ Emiterea anterioară a eșuat: verifică în Oblio înainte de a reîncerca,
+ pentru a evita o factură duplicată.
+ </p>
  ) : null}
  {order.state !== "ready" &&
  !order.assignedToMe &&

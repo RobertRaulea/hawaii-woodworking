@@ -42,6 +42,7 @@ mock.module('@clerk/clerk-react', { namedExports: {
   useAuth: () => ({ isLoaded: true, isSignedIn: false }),
   useUser: () => ({ isLoaded: true, isSignedIn: false, user: null }),
   useSignUp: () => ({ isLoaded: true, signUp: null, setActive: async () => {} }),
+  useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
 } });
 mock.module('../../src/context/CartContext.tsx', { namedExports: {
   useCart: () => ({ state: { items: cartItems }, clearCart: () => { clearCalls++; } }),

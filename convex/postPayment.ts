@@ -11,6 +11,7 @@ import {
   buildOrderNotice,
   generateAdminEmailHtml,
   generateCustomerEmailHtml,
+  generateInvoiceEmailHtml,
   generateShippedEmailHtml,
   shortOrderNumber,
 } from "./lib/orderEmails.utils";
@@ -214,10 +215,20 @@ export const handlePostPayment = internalAction({
     if (!isCod) {
       if (isTest) {
         invoice = { kind: "simulated", number: `TEST-${shortOrderNumber(order._id)}` };
+        try {
+          await ctx.runMutation(internal.orders.markInvoiceSimulated, {
+            orderId,
+          });
+        } catch {
+          console.error("Simulated invoice status could not be recorded");
+        }
       } else if (order.invoiceId) {
         invoice = { kind: "link", number: order.invoiceId, url: order.invoicePdfUrl ?? "" };
       } else if (oblioCredentials) {
         try {
+          await ctx.runMutation(internal.orders.markInvoiceIssuing, {
+            orderId,
+          });
           const oblioInvoice = await createOblioInvoice(
             order,
             oblioCredentials.apiEmail,
@@ -236,6 +247,13 @@ export const handlePostPayment = internalAction({
           invoice = { kind: "link", number: invoiceId, url: invoicePdfUrl };
         } catch (error) {
           invoice = { kind: "failed" };
+          try {
+            await ctx.runMutation(internal.orders.markInvoiceFailed, {
+              orderId,
+            });
+          } catch {
+            console.error("Invoice failure status could not be recorded");
+          }
           console.error(
             "Oblio invoice creation failed; manual verification required before retry",
             error instanceof Error ? error.message : "unknown error",
@@ -264,12 +282,129 @@ export const handlePostPayment = internalAction({
         from: fromEmail,
         to: order.customer.email,
         subject: `${subjectPrefix}Comanda #${number} a fost ${isCod ? "înregistrată" : "confirmată"} - ${SITE_NAME}`,
-        html: generateCustomerEmailHtml(order, invoice, isCod, isTest),
+        html: generateCustomerEmailHtml(
+          order,
+          invoice,
+          isCod,
+          isTest,
+          readEnvironment().siteUrl,
+        ),
       });
     } catch {
       console.error("Customer email failed");
     }
 
     console.log(`Post-payment processing completed for order ${orderId}`);
+  },
+});
+
+// On-demand invoice for a COD order, requested from the backoffice after the
+// phone confirmation (fulfillment.requestInvoice already set "issuing").
+// Oblio dedupes on the order id, so a repeated request cannot double-bill.
+export const issueCodInvoice = internalAction({
+  args: {
+    orderId: v.id("orders"),
+  },
+  handler: async (ctx, { orderId }) => {
+    const isTest = readEnvironment().name === "test";
+    const order = await ctx.runMutation(internal.orders.getOrderWithCustomer, {
+      orderId,
+    });
+    if (!order) {
+      console.error(`COD invoice skipped; order not found: ${orderId}`);
+      return;
+    }
+    if (
+      order.paymentMethod !== "cod" ||
+      order.status === "cancelled" ||
+      order.status === "returned" ||
+      order.invoiceId !== undefined ||
+      order.invoiceStatus === "issued" ||
+      order.invoiceStatus === "simulated"
+    ) {
+      return;
+    }
+
+    let invoice: InvoiceInfo = { kind: "failed" };
+    if (isTest) {
+      invoice = {
+        kind: "simulated",
+        number: `TEST-${shortOrderNumber(order._id)}`,
+      };
+      try {
+        await ctx.runMutation(internal.orders.markInvoiceSimulated, {
+          orderId,
+        });
+      } catch {
+        console.error("Simulated invoice status could not be recorded");
+      }
+    } else {
+      const apiEmail = process.env.OBLIO_API_EMAIL;
+      const apiSecret = process.env.OBLIO_API_SECRET;
+      const cif = process.env.OBLIO_API_CIF;
+      const seriesName = process.env.OBLIO_SERIES_NAME;
+      if (!apiEmail || !apiSecret || !cif || !seriesName) {
+        console.error("Missing Oblio API credentials");
+        try {
+          await ctx.runMutation(internal.orders.markInvoiceFailed, {
+            orderId,
+          });
+        } catch {
+          console.error("Invoice failure status could not be recorded");
+        }
+        return;
+      }
+      try {
+        const oblioInvoice = await createOblioInvoice(
+          order,
+          apiEmail,
+          apiSecret,
+          cif,
+          seriesName,
+        );
+        const invoiceId = `${oblioInvoice.seriesName}-${oblioInvoice.number}`;
+        const invoicePdfUrl = oblioInvoice.link;
+        await ctx.runMutation(internal.orders.setInvoiceData, {
+          orderId,
+          invoiceId,
+          invoicePdfUrl,
+        });
+        invoice = { kind: "link", number: invoiceId, url: invoicePdfUrl };
+      } catch (error) {
+        try {
+          await ctx.runMutation(internal.orders.markInvoiceFailed, {
+            orderId,
+          });
+        } catch {
+          console.error("Invoice failure status could not be recorded");
+        }
+        console.error(
+          "Oblio invoice creation failed; manual verification required before retry",
+          error instanceof Error ? error.message : "unknown error",
+        );
+      }
+    }
+
+    const resendApiKey = process.env.RESEND_API_KEY;
+    const fromEmail =
+      process.env.RESEND_FROM_EMAIL || "noreply@hawaii-woodworking.ro";
+    if (!resendApiKey) {
+      if (isTest) {
+        console.info("TEST: invoice email skipped; Resend credentials missing", orderId);
+      } else {
+        console.error("Missing Resend API credentials");
+      }
+      return;
+    }
+    try {
+      await new Resend(resendApiKey).emails.send({
+        from: fromEmail,
+        to: order.customer.email,
+        subject: `${isTest ? "[TEST] " : ""}Factura comanda #${shortOrderNumber(order._id)}`,
+        html: generateInvoiceEmailHtml(order, invoice, isTest),
+      });
+    } catch {
+      console.error("Invoice customer email failed");
+    }
   },
 });

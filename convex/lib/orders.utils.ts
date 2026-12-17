@@ -44,6 +44,17 @@ export const customerSpend = (orders: readonly Doc<"orders">[]): number =>
     0,
   ) / 100;
 
+// Old orders without a shipping snapshot keep the phone only on the
+// customer record.
+export const resolveOrderPhone = (
+  order: Doc<"orders">,
+  customer: Doc<"customers"> | null | undefined,
+): string | undefined =>
+  order.shipping?.phone?.trim() || customer?.phone?.trim() || undefined;
+
+export const needsPhoneConfirmation = (order: Doc<"orders">) =>
+  order.paymentMethod === "cod" && !order.phoneConfirmedAt;
+
 export const isFulfillEligible = (order: Doc<"orders">) =>
   (order.status === "paid" &&
     paymentStatus(order) === "paid" &&

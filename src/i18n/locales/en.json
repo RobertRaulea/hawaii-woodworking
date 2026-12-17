@@ -400,5 +400,13 @@
     "title": "Sign in to your account",
     "subtitle": "Use your existing account to check out faster.",
     "continueWithout": "Continue without an account →"
+  },
+  "orderLink": {
+    "invalidTitle": "Invalid link",
+    "invalidMessage": "This link is not valid or has expired. If you need help, contact us.",
+    "backHome": "Back to home page",
+    "packedMessage": "Your order is already packed for shipping and can no longer be cancelled online. Contact us urgently if you want to change it:",
+    "shipping": "Shipping",
+    "codFee": "Cash-on-delivery fee"
   }
 }

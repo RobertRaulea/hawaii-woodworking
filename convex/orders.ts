@@ -5,7 +5,7 @@ import {
   internalMutation,
   mutation,
 } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin, requirePermission } from "./lib/auth";
 import { hasPermission } from "./lib/permissions";
@@ -20,8 +20,19 @@ import type { CheckoutSnapshotLine } from "./lib/inventory.utils";
 import {
   fulfillmentState,
   paymentStatus,
+  resolveOrderPhone,
 } from "./lib/orders.utils";
-import { cancelOrderCore } from "./lib/orderCancel.utils";
+import {
+  assertCustomerCancelEligible,
+  cancelOrderCore,
+} from "./lib/orderCancel.utils";
+import {
+  guestOrderDto,
+  newOrderAccessToken,
+  ORDER_ACCESS_TOKEN_PATTERN,
+} from "./lib/orderAccess.utils";
+import { orderFollowUp } from "./lib/orderFollowUp.utils";
+import { readEnvironment } from "./lib/environment";
 import { enforceRateLimit } from "./lib/rateLimit";
 import { analyticsContextValidator, purchaseSnapshot } from "./lib/analytics.utils";
 
@@ -216,6 +227,7 @@ export const createPendingOrder = internalMutation({
       status: "pending",
       inventoryStatus: "pending",
       stripeSessionId: args.stripeSessionId,
+      accessToken: newOrderAccessToken(),
       shipping: args.shipping,
       billing: args.billing,
       ...(args.analytics ? { analytics: args.analytics } : {}),
@@ -324,6 +336,10 @@ const redactOrder = (
   stripePaymentIntentId: undefined,
   invoiceId: undefined,
   invoicePdfUrl: undefined,
+  invoiceStatus: undefined,
+  invoiceAttemptAt: undefined,
+  invoiceResolution: undefined,
+  refundConfirmation: undefined,
   postPaymentScheduledAt: undefined,
   analytics: undefined,
   customer: customer
@@ -389,10 +405,69 @@ export const setInvoiceData = internalMutation({
     invoicePdfUrl: v.string(),
   },
   handler: async (ctx, { orderId, invoiceId, invoicePdfUrl }) => {
+    const order = await ctx.db.get(orderId);
+    // An emitted invoice disproves a previous "no invoice" confirmation;
+    // reopen the resolution once and leave an audit note.
+    const reopen = order?.invoiceResolution?.kind === "none_found";
     await ctx.db.patch(orderId, {
       invoiceId,
       invoicePdfUrl,
+      invoiceStatus: "issued",
+      ...(reopen ? { invoiceResolution: undefined } : {}),
     });
+    if (reopen) {
+      await ctx.db.insert("orderEvents", {
+        orderId,
+        requestId: `system:invoice-issued:${orderId}`,
+        actorId: "system:oblio",
+        kind: "note",
+        note: "Factura a fost emisă după confirmarea „Nicio factură în Oblio”; rezolvarea facturii a fost redeschisă.",
+        createdAt: Date.now(),
+      });
+    }
+  },
+});
+
+export const markInvoiceIssuing = internalMutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }) => {
+    const order = await ctx.db.get(orderId);
+    if (!order) return;
+    if (order.invoiceId !== undefined || order.invoiceStatus === "issued")
+      return;
+    await ctx.db.patch(orderId, {
+      invoiceStatus: "issuing",
+      invoiceAttemptAt: Date.now(),
+    });
+  },
+});
+
+export const markInvoiceFailed = internalMutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }) => {
+    const order = await ctx.db.get(orderId);
+    if (!order) return;
+    if (order.invoiceId !== undefined || order.invoiceStatus === "issued")
+      return;
+    await ctx.db.patch(orderId, {
+      invoiceStatus: "failed",
+      invoiceAttemptAt: Date.now(),
+    });
+  },
+});
+
+export const markInvoiceSimulated = internalMutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }) => {
+    const order = await ctx.db.get(orderId);
+    if (!order) return;
+    if (
+      order.invoiceId !== undefined ||
+      order.invoiceStatus === "issued" ||
+      order.invoiceStatus === "simulated"
+    )
+      return;
+    await ctx.db.patch(orderId, { invoiceStatus: "simulated" });
   },
 });
 
@@ -551,42 +626,60 @@ export const cancelMine = mutation({
       orderId,
       reason: trimmed.length < 3 ? "Anulată de client" : trimmed,
       actorId: identity.subject,
-      checkEligible: (order) => {
-        if (order.status === "cancelled") {
-          throw new ConvexError("Comanda este deja anulată.");
-        }
-        if (order.status === "returned") {
-          throw new ConvexError(
-            "Comanda returnată nu mai poate fi anulată.",
-          );
-        }
-        if (order.status === "shipped" || order.status === "delivered") {
-          throw new ConvexError(
-            "Comanda este deja expediată. Pentru retur sau alte modificări, contactează-ne.",
-          );
-        }
-        if (order.fulfillmentStatus === "packed") {
-          throw new ConvexError(
-            "Comanda este deja ambalată pentru expediere. Contactează-ne urgent dacă vrei să o anulezi.",
-          );
-        }
-        // Self-cancel needs stock cleanly applied and money either already
-        // collected by card or due on delivery (COD); anything else is
-        // reconciled by staff, not by the customer.
-        if (
-          order.inventoryStatus !== "applied" ||
-          (paymentStatus(order) !== "paid" && order.paymentMethod !== "cod")
-        ) {
-          throw new ConvexError(
-            "Comanda nu poate fi anulată online. Contactează-ne și o rezolvăm împreună.",
-          );
-        }
-      },
+      checkEligible: assertCustomerCancelEligible,
     });
     if (result.cancelledNow) {
       await scheduleOrderNotice(ctx, orderId, "customer_cancelled");
     }
     return result.order;
+  },
+});
+
+const orderByAccessToken = async (ctx: QueryCtx | MutationCtx, token: string) => {
+  if (!ORDER_ACCESS_TOKEN_PATTERN.test(token)) return null;
+  return await ctx.db
+    .query("orders")
+    .withIndex("by_accessToken", (q) => q.eq("accessToken", token))
+    .unique();
+};
+
+export const getByAccessToken = query({
+  args: { token: v.string() },
+  handler: async (ctx, { token }) => {
+    const order = await orderByAccessToken(ctx, token);
+    return order ? guestOrderDto(order) : null;
+  },
+});
+
+export const cancelByAccessToken = mutation({
+  args: {
+    token: v.string(),
+    requestId: v.string(),
+    reason: v.optional(v.string()),
+  },
+  handler: async (ctx, { token, requestId, reason }) => {
+    const order = await orderByAccessToken(ctx, token);
+    if (!order) {
+      throw new ConvexError("Comanda nu există.");
+    }
+    await enforceRateLimit(
+      ctx,
+      `order-cancel-link:${order._id}`,
+      10,
+      60 * 60 * 1000,
+    );
+    const trimmed = reason?.trim() ?? "";
+    const result = await cancelOrderCore(ctx, {
+      requestId,
+      orderId: order._id,
+      reason: trimmed.length < 3 ? "Anulată de client" : trimmed,
+      actorId: `order-link:${order._id}`,
+      checkEligible: assertCustomerCancelEligible,
+    });
+    if (result.cancelledNow) {
+      await scheduleOrderNotice(ctx, order._id, "customer_cancelled");
+    }
+    return result.order ? guestOrderDto(result.order) : null;
   },
 });
 
@@ -755,6 +848,151 @@ export const markReturned = mutation({
   },
 });
 
+const INVOICE_RESOLUTION_LABELS: Record<
+  NonNullable<Doc<"orders">["invoiceResolution"]>["kind"],
+  string
+> = {
+  cancelled: "Anulată în Oblio",
+  storno: "Stornată",
+  none_found: "Nicio factură în Oblio",
+};
+
+export const confirmInvoiceResolution = mutation({
+  args: {
+    requestId: v.string(),
+    orderId: v.id("orders"),
+    kind: v.union(
+      v.literal("cancelled"),
+      v.literal("storno"),
+      v.literal("none_found"),
+    ),
+    stornoReference: v.optional(v.string()),
+  },
+  handler: async (ctx, { requestId, orderId, kind, stornoReference }) => {
+    const { identity } = await requirePermission(ctx, "orders.manage");
+    const previous = await orderEventReplay(
+      ctx,
+      requestId,
+      identity.subject,
+      "invoice_resolved",
+      orderId,
+    );
+    if (previous) return ctx.db.get(orderId);
+    const order = await ctx.db.get(orderId);
+    if (!order) throw new ConvexError("Comanda nu există.");
+    const followUp = orderFollowUp(order, currentEnvironment());
+    if (!followUp.invoice) {
+      throw new ConvexError("Comanda nu are o factură de rezolvat.");
+    }
+    if (order.invoiceResolution !== undefined) {
+      throw new ConvexError("Rezolvarea facturii este deja confirmată.");
+    }
+    // "No invoice" must not be confirmed while an issuance is still in
+    // flight: the Oblio call may yet succeed and create the invoice.
+    if (
+      kind === "none_found" &&
+      followUp.invoice.state === "issuing" &&
+      (order.invoiceAttemptAt === undefined ||
+        Date.now() - order.invoiceAttemptAt <= 15 * 60 * 1000)
+    ) {
+      throw new ConvexError(
+        "Emiterea facturii este în curs. Așteaptă rezultatul înainte să confirmi că nu există factură.",
+      );
+    }
+    let reference: string | undefined;
+    if (kind === "storno") {
+      const trimmed = stornoReference?.trim() ?? "";
+      if (trimmed.length < 1 || trimmed.length > 60) {
+        throw new ConvexError("Introdu referința facturii storno.");
+      }
+      reference = trimmed;
+    } else if (stornoReference !== undefined && stornoReference.trim().length > 0) {
+      throw new ConvexError(
+        "Referința storno se folosește doar la confirmarea unei stornări.",
+      );
+    }
+    const now = Date.now();
+    await ctx.db.patch(orderId, {
+      invoiceResolution: {
+        kind,
+        ...(reference ? { stornoReference: reference } : {}),
+        confirmedBy: identity.subject,
+        confirmedAt: now,
+      },
+    });
+    const label =
+      kind === "storno"
+        ? `Stornată (${reference})`
+        : INVOICE_RESOLUTION_LABELS[kind];
+    await ctx.db.insert("orderEvents", {
+      orderId,
+      requestId,
+      actorId: identity.subject,
+      kind: "invoice_resolved",
+      note: `Factură: ${label} — confirmat manual`,
+      createdAt: now,
+    });
+    return ctx.db.get(orderId);
+  },
+});
+
+export const confirmRefund = mutation({
+  args: {
+    requestId: v.string(),
+    orderId: v.id("orders"),
+    reference: v.optional(v.string()),
+  },
+  handler: async (ctx, { requestId, orderId, reference }) => {
+    const { identity } = await requirePermission(ctx, "orders.manage");
+    const previous = await orderEventReplay(
+      ctx,
+      requestId,
+      identity.subject,
+      "refund_confirmed",
+      orderId,
+    );
+    if (previous) return ctx.db.get(orderId);
+    const order = await ctx.db.get(orderId);
+    if (!order) throw new ConvexError("Comanda nu există.");
+    if (order.refundStatus !== "manual_required") {
+      throw new ConvexError("Comanda nu are o rambursare de confirmat.");
+    }
+    if (order.refundConfirmation !== undefined) {
+      throw new ConvexError("Rambursarea este deja confirmată.");
+    }
+    const trimmed = reference?.trim() ?? "";
+    if (trimmed.length > 100) {
+      throw new ConvexError("Referința rambursării este prea lungă.");
+    }
+    if (
+      trimmed.length > 0 &&
+      order.paymentMethod !== "cod" &&
+      !/^re_[A-Za-z0-9]+$/.test(trimmed)
+    ) {
+      throw new ConvexError("ID-ul rambursării Stripe începe cu re_.");
+    }
+    const now = Date.now();
+    await ctx.db.patch(orderId, {
+      refundConfirmation: {
+        ...(trimmed ? { reference: trimmed } : {}),
+        confirmedBy: identity.subject,
+        confirmedAt: now,
+      },
+    });
+    await ctx.db.insert("orderEvents", {
+      orderId,
+      requestId,
+      actorId: identity.subject,
+      kind: "refund_confirmed",
+      note: trimmed
+        ? `Rambursare confirmată manual (${trimmed})`
+        : "Rambursare confirmată manual",
+      createdAt: now,
+    });
+    return ctx.db.get(orderId);
+  },
+});
+
 export const listAdmin = query({
   args: {
     from: v.optional(v.number()),
@@ -796,6 +1034,16 @@ export const listAdmin = query({
   },
 });
 
+// readEnvironment throws when the deployment is misconfigured; an unknown
+// environment is treated like production (invoice verification required).
+const currentEnvironment = (): "test" | "production" | "unknown" => {
+  try {
+    return readEnvironment().name;
+  } catch {
+    return "unknown";
+  }
+};
+
 export const getAdmin = query({
   args: { orderId: v.id("orders") },
   handler: async (ctx, { orderId }) => {
@@ -825,8 +1073,43 @@ export const getAdmin = query({
             }
           : undefined),
       shippingSource: order.shipping ? "snapshot" : "customer",
+      recipientPhone: resolveOrderPhone(order, customer),
+      phoneNoAnswerCount: events.filter(
+        (event) => event.kind === "phone_no_answer",
+      ).length,
       events: events.sort((a, b) => a.createdAt - b.createdAt),
+      followUp: orderFollowUp(order, currentEnvironment()),
     };
+  },
+});
+
+export const getFollowUps = query({
+  args: {},
+  handler: async (ctx) => {
+    await requirePermission(ctx, "orders.manage");
+    const environment = currentEnvironment();
+    const [cancelled, returned] = await Promise.all([
+      ctx.db
+        .query("orders")
+        .withIndex("by_status", (q) => q.eq("status", "cancelled"))
+        .collect(),
+      ctx.db
+        .query("orders")
+        .withIndex("by_status", (q) => q.eq("status", "returned"))
+        .collect(),
+    ]);
+    return [...cancelled, ...returned]
+      .map((order) => ({ order, followUp: orderFollowUp(order, environment) }))
+      .filter(({ followUp }) => followUp.pending)
+      .sort((a, b) => b.order.createdAt - a.order.createdAt)
+      .map(({ order, followUp }) => ({
+        orderId: order._id,
+        shortNumber: order._id.slice(-8).toUpperCase(),
+        createdAt: order.createdAt,
+        moneyPending: followUp.money?.pending ?? false,
+        invoicePending: followUp.invoice?.pending ?? false,
+        invoiceState: followUp.invoice?.state ?? null,
+      }));
   },
 });
 
@@ -982,7 +1265,15 @@ export const getMyOrderById = query({
     const order = await ctx.db.get(orderId);
     if (!order || order.customerId !== customer._id) return null;
 
-    return { ...order, customer };
+    // Staff-only confirmation details never reach the customer view.
+    return {
+      ...order,
+      invoiceStatus: undefined,
+      invoiceAttemptAt: undefined,
+      invoiceResolution: undefined,
+      refundConfirmation: undefined,
+      customer,
+    };
   },
 });
 

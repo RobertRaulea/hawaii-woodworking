@@ -54,6 +54,7 @@ mock.module('@clerk/clerk-react', {
   namedExports: {
     useAuth: () => ({ isLoaded: true, isSignedIn: clerkSignedIn }),
     useUser: () => ({ isLoaded: true, isSignedIn: clerkSignedIn, user: null }),
+    useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
     useSignUp: () => ({
       isLoaded: true,
       setActive: async () => {

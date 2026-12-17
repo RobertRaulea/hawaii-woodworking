@@ -28,6 +28,7 @@ export type OrderWithCustomer = {
   shippedAt?: number;
   awb?: string;
   carrier?: string;
+  accessToken?: string;
   shipping?: { firstName: string; lastName: string; phone?: string; address: Address };
   billing?: { firstName: string; lastName: string; phone?: string; address: Address };
   customer: {

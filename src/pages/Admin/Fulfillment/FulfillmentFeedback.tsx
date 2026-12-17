@@ -26,6 +26,12 @@ const KIND_PAST_TENSE: Record<FulfillmentEvent['kind'], string> = {
  cancelled: 'anulată',
  return_requested: 'marcată cu cerere de retur',
  returned: 'returnată',
+ invoice_resolved: 'cu factura rezolvată',
+ invoice_requested: 'cu emiterea facturii solicitată',
+ refund_confirmed: 'cu rambursarea confirmată',
+ phone_confirmed: 'confirmată telefonic',
+ phone_no_answer: 'marcată cu „clientul nu răspunde"',
+ phone_unconfirmed: 'cu confirmarea telefonică retrasă',
 };
 
 export const FulfillmentFeedback = ({
@@ -38,7 +44,13 @@ export const FulfillmentFeedback = ({
 
  useEffect(() => {
  if (!completed) return;
- toast.success(`Comanda a fost ${KIND_PAST_TENSE[completed.kind]}.`, {
+ toast.success(
+ completed.kind === 'phone_unconfirmed'
+ ? 'Confirmarea telefonică a fost retrasă.'
+ : completed.kind === 'invoice_requested'
+ ? 'Emiterea facturii a fost solicitată.'
+ : `Comanda a fost ${KIND_PAST_TENSE[completed.kind]}.`,
+ {
  id: `fulfillment-${completed.requestId}`,
  duration: 6000,
  onDismiss: dismissCompleted,

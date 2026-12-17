@@ -12,6 +12,50 @@ export interface OrderCancelResult {
   cancelledNow: boolean;
 }
 
+// Customer self-cancel eligibility, shared by `orders.cancelMine` (signed-in)
+// and `orders.cancelByAccessToken` (guest email link). Same rules, same
+// messages, same order of checks.
+export const assertCustomerCancelEligible = (order: Doc<"orders">): void => {
+  if (order.status === "cancelled") {
+    throw new ConvexError("Comanda este deja anulată.");
+  }
+  if (order.status === "returned") {
+    throw new ConvexError(
+      "Comanda returnată nu mai poate fi anulată.",
+    );
+  }
+  if (order.status === "shipped" || order.status === "delivered") {
+    throw new ConvexError(
+      "Comanda este deja expediată. Pentru retur sau alte modificări, contactează-ne.",
+    );
+  }
+  if (order.fulfillmentStatus === "packed") {
+    throw new ConvexError(
+      "Comanda este deja ambalată pentru expediere. Contactează-ne urgent dacă vrei să o anulezi.",
+    );
+  }
+  // Self-cancel needs stock cleanly applied and money either already
+  // collected by card or due on delivery (COD); anything else is
+  // reconciled by staff, not by the customer.
+  if (
+    order.inventoryStatus !== "applied" ||
+    (paymentStatus(order) !== "paid" && order.paymentMethod !== "cod")
+  ) {
+    throw new ConvexError(
+      "Comanda nu poate fi anulată online. Contactează-ne și o rezolvăm împreună.",
+    );
+  }
+};
+
+export const customerCanCancel = (order: Doc<"orders">): boolean => {
+  try {
+    assertCustomerCancelEligible(order);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 // Shared cancel flow for the admin `orders.cancel` mutation and the
 // customer `orders.cancelMine` mutation. `checkEligible` lets the customer
 // path apply stricter rules after the replay check but before the shared

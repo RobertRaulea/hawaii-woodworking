@@ -178,7 +178,7 @@ test('production build: one catalog query feeds sitemap and all static documents
     assert.ok(sitemap.includes('<loc>https://www.hawaiiproducts.ro/servicii/panouri-lemn-masiv-lamela-continua</loc>'));
     assert.ok(sitemap.includes('<loc>https://www.hawaiiproducts.ro/product/jx7prod1</loc>'));
     const robots = await read(dir, 'robots.txt');
-    for (const disallowed of ['/admin', '/pos', '/cart', '/checkout', '/shipping', '/my-orders', '/login', '/thank-you']) {
+    for (const disallowed of ['/admin', '/pos', '/cart', '/checkout', '/shipping', '/my-orders', '/login', '/thank-you', '/order/']) {
       assert.ok(robots.includes(`Disallow: ${disallowed}`), disallowed);
     }
     const home = await read(dir, 'index.html');

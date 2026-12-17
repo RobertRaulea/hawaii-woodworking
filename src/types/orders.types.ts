@@ -20,13 +20,37 @@ export type OrderActionRequest =
  | (FunctionArgs<typeof api.fulfillment.reassign> & { kind: 'reassigned' })
  | (FunctionArgs<typeof api.fulfillment.setChecked> & { kind: 'checked' })
  | (FunctionArgs<typeof api.fulfillment.addNote> & { kind: 'note' })
+ | (Omit<FunctionArgs<typeof api.fulfillment.recordPhoneCall>, 'outcome'> & {
+ kind: 'phone_confirmed';
+ outcome: 'confirmed';
+ })
+ | (Omit<FunctionArgs<typeof api.fulfillment.recordPhoneCall>, 'outcome'> & {
+ kind: 'phone_no_answer';
+ outcome: 'no_answer';
+ })
+ | (Omit<FunctionArgs<typeof api.fulfillment.recordPhoneCall>, 'outcome'> & {
+ kind: 'phone_unconfirmed';
+ outcome: 'withdrawn';
+ })
  | (FunctionArgs<typeof api.fulfillment.markPacked> & { kind: 'packed' })
  | (FunctionArgs<typeof api.fulfillment.ship> & { kind: 'shipped' })
  | (FunctionArgs<typeof api.fulfillment.markDelivered> & {
  kind: 'delivered';
  })
  | (FunctionArgs<typeof api.orders.cancel> & { kind: 'cancelled' })
- | (FunctionArgs<typeof api.orders.markReturned> & { kind: 'returned' });
+ | (FunctionArgs<typeof api.orders.markReturned> & { kind: 'returned' })
+ // The mutation arg is also named `kind`; the request discriminates on
+ // `kind` so the resolution value travels as `resolution`.
+ | (Omit<FunctionArgs<typeof api.orders.confirmInvoiceResolution>, 'kind'> & {
+ kind: 'invoice_resolved';
+ resolution: 'cancelled' | 'storno' | 'none_found';
+ })
+ | (FunctionArgs<typeof api.orders.confirmRefund> & {
+ kind: 'refund_confirmed';
+ })
+ | (FunctionArgs<typeof api.fulfillment.requestInvoice> & {
+ kind: 'invoice_requested';
+ });
 
 type WithoutRequestId<T> = T extends { requestId: string }
  ? Omit<T, 'requestId'> & { requestId?: string }

@@ -28,7 +28,7 @@ test('canonicalUrl forces the configured origin for absolute input', () => {
 });
 
 test('private path prefixes match on segment boundaries only', () => {
-  for (const path of ['/cart', '/cart/items', '/admin', '/admin/products', '/pos', '/checkout', '/login', '/my-orders/x', '/thank-you', '/shipping']) {
+  for (const path of ['/cart', '/cart/items', '/admin', '/admin/products', '/pos', '/checkout', '/login', '/my-orders/x', '/thank-you', '/shipping', '/order', '/order/secret-token']) {
     assert.equal(isPrivatePathname(path), true, path);
   }
   for (const path of ['/cartoon', '/carts', '/administrator', '/position', '/login-page', '/products', '/']) {

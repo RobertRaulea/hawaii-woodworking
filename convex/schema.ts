@@ -102,6 +102,34 @@ export default defineSchema({
     stripePaymentIntentId: v.optional(v.string()),
     invoiceId: v.optional(v.string()),
     invoicePdfUrl: v.optional(v.string()),
+    invoiceStatus: v.optional(
+      v.union(
+        v.literal("issuing"),
+        v.literal("issued"),
+        v.literal("failed"),
+        v.literal("simulated"),
+      ),
+    ),
+    invoiceAttemptAt: v.optional(v.number()),
+    invoiceResolution: v.optional(
+      v.object({
+        kind: v.union(
+          v.literal("cancelled"),
+          v.literal("storno"),
+          v.literal("none_found"),
+        ),
+        stornoReference: v.optional(v.string()),
+        confirmedBy: v.string(),
+        confirmedAt: v.number(),
+      }),
+    ),
+    refundConfirmation: v.optional(
+      v.object({
+        reference: v.optional(v.string()),
+        confirmedBy: v.string(),
+        confirmedAt: v.number(),
+      }),
+    ),
     createdAt: v.number(),
     paymentConfirmedAt: v.optional(v.number()),
     analytics: v.optional(analyticsContextValidator),
@@ -195,12 +223,16 @@ export default defineSchema({
       ),
     ),
     postPaymentScheduledAt: v.optional(v.number()),
+    phoneConfirmedAt: v.optional(v.number()),
+    phoneConfirmedBy: v.optional(v.string()),
+    accessToken: v.optional(v.string()),
   })
     .index("by_customerId", ["customerId"])
     .index("by_status", ["status"])
     .index("by_createdAt", ["createdAt"])
     .index("by_inventoryStatus", ["inventoryStatus"])
-    .index("by_stripeSessionId", ["stripeSessionId"]),
+    .index("by_stripeSessionId", ["stripeSessionId"])
+    .index("by_accessToken", ["accessToken"]),
 
   shippingSettings: defineTable({
     flatRateCents: v.number(),
@@ -488,6 +520,12 @@ export default defineSchema({
       v.literal("cancelled"),
       v.literal("return_requested"),
       v.literal("returned"),
+      v.literal("invoice_resolved"),
+      v.literal("invoice_requested"),
+      v.literal("refund_confirmed"),
+      v.literal("phone_confirmed"),
+      v.literal("phone_no_answer"),
+      v.literal("phone_unconfirmed"),
     ),
     note: v.optional(v.string()),
     data: v.optional(

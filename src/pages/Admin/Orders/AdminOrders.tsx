@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Eye } from 'lucide-react';
+import { AlertCircle, Eye } from 'lucide-react';
 import { api } from '../../../../convex/_generated/api';
 import { useAdminQuery } from '../../../hooks/useAdminQuery';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -20,6 +20,7 @@ import {
  TableRow,
 } from '@/components/ui/table';
 import { InventoryReviewSummary } from './InventoryReviewSummary';
+import { FollowUpSummary } from './FollowUpSummary';
 import type { OrderAdminRow } from '../../../types/orders.types';
 
 const PAGE_SIZE = 25;
@@ -96,6 +97,7 @@ export const AdminOrders: React.FC = () => {
  const [toDate, setToDate] = useState('');
  const [paymentFilter, setPaymentFilter] = useState('all');
  const [fulfillmentFilter, setFulfillmentFilter] = useState('all');
+ const [followUpOnly, setFollowUpOnly] = useState(false);
  const [page, setPage] = useState(1);
 
  const args = useMemo(() => {
@@ -108,11 +110,20 @@ export const AdminOrders: React.FC = () => {
  }, [fromDate, toDate]);
 
  const { data: orders, error } = useAdminQuery(api.orders.listAdmin, args);
+ const { data: followUps, error: followUpError } = useAdminQuery(
+ api.orders.getFollowUps,
+ {},
+ );
+ const followUpIds = useMemo(
+ () => new Set((followUps ?? []).map((item) => item.orderId)),
+ [followUps],
+ );
 
  const filtered = useMemo(() => {
  if (!orders) return [];
  const term = search.trim().toLowerCase();
  return orders.filter((order: OrderAdminRow) => {
+ if (followUpOnly && !followUpIds.has(order._id)) return false;
  if (paymentFilter !== 'all' && order.paymentStatus !== paymentFilter)
  return false;
  if (
@@ -138,7 +149,7 @@ export const AdminOrders: React.FC = () => {
  order.stripeSessionId.toLowerCase().includes(term)
  );
  });
- }, [orders, search, paymentFilter, fulfillmentFilter]);
+ }, [orders, search, paymentFilter, fulfillmentFilter, followUpOnly, followUpIds]);
 
  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
  const currentPage = Math.min(page, pageCount);
@@ -175,6 +186,22 @@ export const AdminOrders: React.FC = () => {
  </header>
 
  <InventoryReviewSummary />
+
+ <FollowUpSummary
+ data={followUps}
+ error={followUpError}
+ active={followUpOnly}
+ onToggle={() => {
+ setFollowUpOnly((value) => {
+ if (!value) {
+ setFromDate('');
+ setToDate('');
+ }
+ return !value;
+ });
+ setPage(1);
+ }}
+ />
 
  <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-2 lg:grid-cols-5">
  <div className="lg:col-span-2">
@@ -349,6 +376,12 @@ export const AdminOrders: React.FC = () => {
  order.returnedAt === undefined ? (
  <Badge variant="amber" className="ml-1 font-medium">
  Retur cerut
+ </Badge>
+ ) : null}
+ {followUpIds.has(order._id) ? (
+ <Badge variant="amber" className="ml-1 font-medium">
+ <AlertCircle className="mr-0.5 size-3" aria-hidden="true" />
+ De rezolvat
  </Badge>
  ) : null}
  </TableCell>

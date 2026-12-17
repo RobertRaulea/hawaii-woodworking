@@ -81,6 +81,7 @@ export const analyticsPath = (pathname: string): string => {
   if ((PUBLIC_PATHS as readonly string[]).includes(path)) return path;
   if (/^\/product\/[^/]+$/.test(path)) return '/product/:productId';
   if (/^\/my-orders\/[^/]+$/.test(path)) return '/my-orders/:id';
+  if (/^\/order\/[^/]+$/.test(path)) return '/order/:token';
   if (['/cart', '/shipping', '/checkout', '/login', '/my-orders', '/thank-you', '/pos', '/admin'].includes(path)) return path;
   const parts = path.split('/');
   if (parts[1] === 'admin' && ADMIN_MODULES.has(parts[2])) {

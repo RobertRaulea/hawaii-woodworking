@@ -9,6 +9,7 @@ import { createOblioInvoice } from '../convex/lib/oblio.ts';
 let stripeCalls = [];
 let storedStripeId = null;
 let emailStripeMatch = null;
+let canEditProfile = true;
 let emails = [];
 class StripeMock {
   customers = {
@@ -58,6 +59,7 @@ beforeEach(() => {
   emails = [];
   storedStripeId = null;
   emailStripeMatch = null;
+  canEditProfile = true;
   globalThis.fetch = async () => { throw new Error('Unexpected external request'); };
 });
 after(() => {
@@ -93,7 +95,7 @@ const checkoutContext = () => {
       runMutation: async (fn, value) => {
         const name = getFunctionName(fn);
         mutations.push([name, value]);
-        if (name === 'customers:upsertCustomer') return 'customer-1';
+        if (name === 'customers:upsertCustomer') return { customerId: 'customer-1', canEditProfile };
         if (name === 'customers:getStripeCustomerId') return storedStripeId;
         return null;
       },
@@ -168,9 +170,25 @@ test('Stripe phone updates use a trusted stored customer, never an unrelated ema
   assert.equal(stripeCalls.some(([name]) => name === 'update'), false);
 });
 
+test('untrusted upsert skips the Stripe phone update but still snapshots the submitted order data', async () => {
+  storedStripeId = 'cus_stored';
+  canEditProfile = false;
+  const { ctx, mutations } = checkoutContext();
+  await createCheckoutSession._handler(ctx, args({ firstName: 'Submitted', phone: '  +40711111111  ' }));
+  assert.equal(stripeCalls.some(([name]) => name === 'update'), false);
+  const order = mutations.find(([name]) => name === 'orders:createPendingOrder')[1];
+  assert.equal(order.customerId, 'customer-1');
+  assert.equal(order.shipping.firstName, 'Submitted');
+  assert.equal(order.shipping.phone, '+40711111111');
+  assert.equal(order.shipping.address.street, 'Shipping 1');
+  assert.equal(order.billing.firstName, 'Submitted');
+  assert.equal(order.billing.phone, '+40711111111');
+  assert.equal(order.billing.address.street, 'Billing 2');
+});
+
 test('public profile upsert keeps optional legacy phone and persists trimmed phone without clearing omitted phone', async () => {
   const db = fixture();
-  db.identity(null);
+  db.identity({ subject: 'user-1', email: 'buyer@example.test', emailVerified: true });
   const { phone, ...legacyCustomer } = customer;
   const id = await db.run(upsertFromShipping, legacyCustomer);
   assert.equal((await db.ctx.db.get(id)).phone, undefined);
@@ -318,7 +336,7 @@ test('post-payment TEST sends admin then customer emails with a simulated invoic
       return order();
     },
   }, { orderId: 'order-1' });
-  assert.deepEqual(mutations.map(([name]) => name), ['orders:getOrderWithCustomer']);
+  assert.deepEqual(mutations.map(([name]) => name), ['orders:getOrderWithCustomer', 'orders:markInvoiceSimulated']);
   assert.equal(calls.length, 0);
   assert.equal(emails.length, 2);
   assert.equal(emails[0].to, 'admin@example.test');
@@ -445,4 +463,39 @@ test('Oblio 400 statusMessage reaches the log, customer email still sent without
   } finally {
     log.mock.restore();
   }
+});
+
+test('production post-payment records invoice issuing then issued on success', async () => {
+  setEnvironment('production');
+  mockOblio();
+  const mutations = [];
+  await handlePostPayment._handler({
+    runMutation: async (fn, value) => {
+      mutations.push([getFunctionName(fn), value]);
+      if (getFunctionName(fn) === 'orders:getOrderWithCustomer') return order();
+      return null;
+    },
+  }, { orderId: 'order-1' });
+  const names = mutations.map(([name]) => name);
+  assert.ok(names.indexOf('orders:markInvoiceIssuing') < names.indexOf('orders:setInvoiceData'));
+  const issued = mutations.find(([name]) => name === 'orders:setInvoiceData')[1];
+  assert.equal(issued.invoiceId, 'HW-42');
+  assert.equal(issued.invoicePdfUrl, 'https://www.oblio.eu/invoice/42');
+});
+
+test('production post-payment records invoice failure when Oblio rejects', async () => {
+  setEnvironment('production');
+  globalThis.fetch = async () => new Response('nope', { status: 400 });
+  const mutations = [];
+  await handlePostPayment._handler({
+    runMutation: async (fn, value) => {
+      mutations.push([getFunctionName(fn), value]);
+      if (getFunctionName(fn) === 'orders:getOrderWithCustomer') return order();
+      return null;
+    },
+  }, { orderId: 'order-1' });
+  const names = mutations.map(([name]) => name);
+  assert.ok(names.includes('orders:markInvoiceIssuing'));
+  assert.ok(names.includes('orders:markInvoiceFailed'));
+  assert.equal(names.includes('orders:setInvoiceData'), false);
 });

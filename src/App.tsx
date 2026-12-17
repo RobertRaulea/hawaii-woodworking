@@ -42,6 +42,7 @@ const AdminProducts = lazy(() => import('./pages/Admin/Products/AdminProducts').
 const ProductForm = lazy(() => import('./pages/Admin/Products/ProductForm').then((m) => ({ default: m.ProductForm })));
 const MyOrders = lazy(() => import('./pages/MyOrders/MyOrders').then((m) => ({ default: m.MyOrders })));
 const MyOrderDetail = lazy(() => import('./pages/MyOrders/MyOrderDetail').then((m) => ({ default: m.MyOrderDetail })));
+const OrderStatus = lazy(() => import('./pages/OrderStatus/OrderStatus').then((m) => ({ default: m.OrderStatus })));
 const AdminOrders = lazy(() => import('./pages/Admin/Orders/AdminOrders').then((m) => ({ default: m.AdminOrders })));
 const AdminShipping = lazy(() => import('./pages/Admin/Shipping/AdminShipping').then((m) => ({ default: m.AdminShipping })));
 const AdminCustomers = lazy(() => import('./pages/Admin/Customers/AdminCustomers').then((m) => ({ default: m.AdminCustomers })));
@@ -74,8 +75,8 @@ function App() {
  return (
  <HelmetProvider>
  <CartProvider>
- <ShippingProvider>
  <CartStockSync />
+ <ShippingProvider>
  <Router>
  <EnvironmentBanner />
  <Analytics />
@@ -101,6 +102,7 @@ function App() {
  <Route path="checkout" element={<Checkout />} />
  <Route path="my-orders" element={<MyOrders />} />
  <Route path="my-orders/:id" element={<MyOrderDetail />} />
+ <Route path="order/:token" element={<OrderStatus />} />
  <Route path="thank-you" element={<ThankYou />} />
  <Route path="product/:productId" element={<ProductDetailPage />} />
  <Route path="terms-and-conditions" element={<TermsAndConditions />} />

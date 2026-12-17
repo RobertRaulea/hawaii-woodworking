@@ -11,6 +11,7 @@ import type { Id } from '../../convex/_generated/dataModel';
 let myOrder: Record<string, unknown> | null = null;
 let adminDetail: Record<string, unknown> | null = null;
 let adminRows: unknown[] = [];
+let appEnv: string | undefined = 'test';
 
 const mutation = mock.fn<(ref: unknown, args: unknown) => Promise<unknown>>(
   async () => ({}),
@@ -116,6 +117,10 @@ mock.module(
   ).href,
   { namedExports: { InventoryReviewSummary: () => null } },
 );
+mock.module(
+  new URL('../../src/utils/environment.utils.ts', import.meta.url).href,
+  { namedExports: { getAppEnvironment: () => appEnv } },
+);
 
 let customerOrders: unknown[] = [];
 
@@ -190,6 +195,7 @@ beforeEach(() => {
   adminDetail = null;
   adminRows = [];
   customerOrders = [];
+  appEnv = 'test';
   mutation.mock.resetCalls();
   mutation.mock.mockImplementation(async () => ({}));
   convexQuery.mock.resetCalls();
@@ -334,6 +340,16 @@ const adminDoc = (overrides = {}) => ({
   fulfillmentState: 'delivered',
   status: 'delivered',
   events: [],
+  followUp: {
+    money: {
+      method: 'stripe',
+      amount: 50,
+      confirmation: null,
+      pending: true,
+    },
+    invoice: null,
+    pending: true,
+  },
   ...overrides,
 });
 
@@ -407,6 +423,89 @@ it('admin: linia de rambursare diferă pe card / ramburs livrat / refuzat', asyn
     view.unmount();
     mutation.mock.resetCalls();
   }
+});
+
+it('admin: link „Deschide plata în Stripe" pentru rambursare manuală (test env)', async () => {
+  adminDetail = adminDoc({
+    status: 'cancelled',
+    fulfillmentState: 'cancelled',
+    refundStatus: 'manual_required',
+    stripePaymentIntentId: 'pi_123',
+  });
+  renderAdmin();
+  const link = await screen.findByRole('link', {
+    name: 'Deschide plata în Stripe',
+  });
+  assert.equal(
+    link.getAttribute('href'),
+    'https://dashboard.stripe.com/acct_1RYni5I8gZB3b1Rz/test/payments/pi_123',
+  );
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.match(link.getAttribute('rel') ?? '', /noopener/);
+});
+
+it('admin: linkul Stripe folosește URL-ul de producție în production', async () => {
+  appEnv = 'production';
+  adminDetail = adminDoc({
+    status: 'cancelled',
+    fulfillmentState: 'cancelled',
+    refundStatus: 'manual_required',
+    stripePaymentIntentId: 'pi_123',
+  });
+  renderAdmin();
+  const link = await screen.findByRole('link', {
+    name: 'Deschide plata în Stripe',
+  });
+  assert.equal(
+    link.getAttribute('href'),
+    'https://dashboard.stripe.com/payments/pi_123',
+  );
+});
+
+it('admin: fără Payment Intent ID apare text de rezervă, nu link', async () => {
+  adminDetail = adminDoc({
+    status: 'cancelled',
+    fulfillmentState: 'cancelled',
+    refundStatus: 'manual_required',
+    stripePaymentIntentId: undefined,
+  });
+  renderAdmin();
+  await screen.findByText(
+    /Lipsește Payment Intent ID: caută plata în Stripe după Session ID cs_test_x\./,
+  );
+  assert.equal(
+    screen.queryByRole('link', { name: 'Deschide plata în Stripe' }),
+    null,
+  );
+});
+
+it('admin: comandă ramburs fără rambursare nu arată linkul Stripe', async () => {
+  adminDetail = adminDoc({
+    status: 'cancelled',
+    fulfillmentState: 'cancelled',
+    paymentMethod: 'cod',
+    paymentStatus: 'pending',
+    refundStatus: undefined,
+    followUp: { money: null, invoice: null, pending: false },
+  });
+  renderAdmin();
+  await screen.findByText(`Comanda #${adminDetail.shortNumber}`);
+  assert.equal(
+    screen.queryByRole('link', { name: 'Deschide plata în Stripe' }),
+    null,
+  );
+});
+
+it('admin: randarea linkului Stripe nu declanșează mutații', async () => {
+  adminDetail = adminDoc({
+    status: 'cancelled',
+    fulfillmentState: 'cancelled',
+    refundStatus: 'manual_required',
+    stripePaymentIntentId: 'pi_123',
+  });
+  renderAdmin();
+  await screen.findByRole('link', { name: 'Deschide plata în Stripe' });
+  await waitFor(() => assert.equal(mutation.mock.callCount(), 0));
 });
 
 it('badge „Returnată" în lista clientului și în lista admin', async () => {

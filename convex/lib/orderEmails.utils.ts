@@ -1,6 +1,7 @@
 import type { OrderWithCustomer } from "./oblio";
 import { BUSINESS, SITE_NAME, escapeHtml } from "../../shared/seo/seo.utils";
 import { getTrackingUrl } from "../../shared/carriers.utils";
+import { isLocalOrigin } from "../../shared/environment";
 
 type OrderItem = OrderWithCustomer["items"][number];
 
@@ -15,6 +16,18 @@ export const shortOrderNumber = (id: string): string => id.slice(-8).toUpperCase
 const safeHttpsHref = (url: string): string | null => {
   try {
     if (new URL(url).protocol !== "https:") return null;
+    return escapeHtml(url);
+  } catch {
+    return null;
+  }
+};
+
+// Storefront links come from the configured SITE_URL: https in production,
+// http on localhost in TEST.
+const safeSiteHref = (url: string): string | null => {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && !isLocalOrigin(parsed)) return null;
     return escapeHtml(url);
   } catch {
     return null;
@@ -157,6 +170,7 @@ export function generateCustomerEmailHtml(
   invoice: InvoiceInfo,
   isCod = false,
   isTest = false,
+  siteUrl?: string,
 ): string {
   const shipping = order.shipping ?? {
     firstName: order.customer.firstName,
@@ -221,6 +235,23 @@ export function generateCustomerEmailHtml(
     return "";
   })();
 
+  const orderLinkBlock = (() => {
+    if (!order.accessToken || !siteUrl) return "";
+    const href = safeSiteHref(
+      `${siteUrl}/order/${encodeURIComponent(order.accessToken)}`,
+    );
+    if (!href) return "";
+    return `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px 0;">
+        <tr>
+          <td style="padding: 16px 0; border-top: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; text-align: center;">
+            <p style="margin: 0 0 16px 0; color: #57534e; font-size: 14px;">Te-ai răzgândit? Poți anula comanda până când o ambalăm pentru expediere.</p>
+            <a href="${href}" style="display: inline-block; background: #1c1917; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px;">Vezi sau anulează comanda</a>
+          </td>
+        </tr>
+      </table>`;
+  })();
+
   const preheader = isCod
     ? `Comanda ta #${orderNumber} a fost înregistrată.`
     : `Comanda ta #${orderNumber} a fost confirmată.`;
@@ -274,6 +305,8 @@ export function generateCustomerEmailHtml(
 
               ${invoiceBlock}
 
+              ${orderLinkBlock}
+
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0;">
                 <tr>
                   <td style="border-top: 1px solid #e7e5e4; padding: 20px 0 0 0;">
@@ -283,6 +316,76 @@ export function generateCustomerEmailHtml(
                   </td>
                 </tr>
               </table>
+            </td>
+          </tr>
+        </table>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 560px;">
+          <tr>
+            <td style="padding: 20px 8px 0 8px; text-align: center;">
+              <p style="margin: 0 0 4px 0; color: #78716c; font-size: 13px;">${escapeHtml(BUSINESS.legalName)}</p>
+              <p style="margin: 0 0 4px 0; color: #78716c; font-size: 13px;">${escapeHtml(BUSINESS.email)} · ${escapeHtml(BUSINESS.phoneDisplay)}</p>
+              <p style="margin: 12px 0 0 0; color: #a8a29e; font-size: 12px;">© ${new Date().getFullYear()} ${escapeHtml(SITE_NAME)}. Toate drepturile rezervate.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+// Invoice-only email sent when an operator issues the COD invoice from the
+// backoffice. Deliberately short: no order recap, no cancel link.
+export function generateInvoiceEmailHtml(
+  order: OrderWithCustomer,
+  invoice: InvoiceInfo,
+  isTest = false,
+): string {
+  const orderNumber = shortOrderNumber(order._id);
+  const invoiceBlock = (() => {
+    if (invoice.kind === "link") {
+      const href = safeHttpsHref(invoice.url);
+      if (!href) {
+        return `<p style="margin: 0 0 24px 0; color: #1c1917; font-size: 14px;">Factura îți va fi trimisă separat.</p>`;
+      }
+      return `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px 0;">
+        <tr>
+          <td style="padding: 16px 0; border-top: 1px solid #e7e5e4; border-bottom: 1px solid #e7e5e4; text-align: center;">
+            <p style="margin: 0 0 4px 0; color: #78716c; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em;">Factură fiscală</p>
+            <p style="margin: 0 0 16px 0; color: #1c1917; font-size: 15px; font-weight: 600;">${escapeHtml(invoice.number)}</p>
+            <a href="${href}" style="display: inline-block; background: #1c1917; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px;">Descarcă factura (PDF)</a>
+          </td>
+        </tr>
+      </table>`;
+    }
+    if (invoice.kind === "simulated") {
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px 0;"><tr><td style="padding: 0;">${simulatedInvoiceBox(invoice.number)}</td></tr></table>`;
+    }
+    return `<p style="margin: 0 0 24px 0; color: #1c1917; font-size: 14px;">Factura îți va fi trimisă separat.</p>`;
+  })();
+
+  return `<!DOCTYPE html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>${escapeHtml(SITE_NAME)}</title>
+</head>
+<body style="margin: 0; padding: 0; background: #fafaf9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #1c1917;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background: #fafaf9;">
+    <tr>
+      <td align="center" style="padding: 24px 12px;">
+        ${isTest ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 560px; margin: 0 0 12px 0;"><tr><td style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 10px 14px; color: #92400e; font-size: 13px; text-align: center;">Mediu TEST - nu s-a emis nicio factură fiscală.</td></tr></table>` : ""}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 560px; background: #ffffff; border: 1px solid #e7e5e4; border-radius: 12px;">
+          <tr>
+            <td style="padding: 32px 28px;">
+              <p style="margin: 0 0 24px 0; color: #78716c; font-size: 12px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;">${escapeHtml(SITE_NAME)}</p>
+              <h1 style="margin: 0 0 8px 0; color: #1c1917; font-size: 24px; font-weight: 700; line-height: 1.3;">Factura comenzii tale</h1>
+              <p style="margin: 0 0 24px 0; color: #78716c; font-size: 14px;">Comandă #${escapeHtml(orderNumber)}</p>
+              ${invoiceBlock}
             </td>
           </tr>
         </table>

@@ -648,3 +648,414 @@ test("createPendingOrder stores shipping snapshot and markOrderPaid stays idempo
   const mine = await db.run(orders.getMyOrders, {});
   assert.equal(mine.length, 2);
 });
+
+const seedCodOrder = (db, id, fields = {}) =>
+  seedOrder(db, id, {
+    paymentMethod: "cod",
+    status: "pending",
+    inventoryStatus: "applied",
+    shipping: {
+      firstName: "Prenume",
+      lastName: "Nume",
+      phone: " 0740 123 456 ",
+      address: {
+        street: "Str. Florilor 1",
+        city: "Sibiu",
+        county: "SB",
+        postalCode: "550001",
+        country: "RO",
+      },
+    },
+    ...fields,
+  });
+
+const phoneCall = (orderId, requestId, outcome) => ({
+  requestId,
+  orderId,
+  outcome,
+});
+
+test("phone confirmation: get exposes phone to admin/atelier, queue flags COD, seller rejected", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db, "cust-1", { phone: "0755 999 000" });
+  seedCodOrder(db, "o-cod-1");
+  seedOrder(db, "o-card-1");
+  await markPaid(db, "o-card-1");
+
+  atelier(db, "user_at");
+  const detail = await db.run(fulfillment.get, { orderId: "o-cod-1" });
+  assert.equal(detail.recipientPhone, "0740 123 456");
+  assert.equal(detail.phoneConfirmationRequired, true);
+  assert.equal(detail.phoneConfirmedAt, undefined);
+  assert.equal(detail.phoneNoAnswerCount, 0);
+
+  admin(db);
+  const adminDetail = await db.run(fulfillment.get, { orderId: "o-cod-1" });
+  assert.equal(adminDetail.recipientPhone, "0740 123 456");
+
+  // Queue rows flag the COD order but never leak the phone itself.
+  const queue = await db.run(fulfillment.queue, {});
+  const codRow = queue.find((row) => row._id === "o-cod-1");
+  const cardRow = queue.find((row) => row._id === "o-card-1");
+  assert.equal(codRow.needsPhoneConfirmation, true);
+  assert.equal(cardRow.needsPhoneConfirmation, false);
+  assert.equal(JSON.stringify(queue).includes("0740"), false);
+  assert.equal("recipientPhone" in codRow, false);
+
+  const db2 = fixture();
+  seedCustomer(db2);
+  seedCodOrder(db2, "o-cod-2");
+  seller(db2);
+  await assert.rejects(db2.run(fulfillment.get, { orderId: "o-cod-2" }));
+  await assert.rejects(
+    db2.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-2", "req-phone-00000001", "confirmed"),
+    ),
+  );
+});
+
+test("old COD order without shipping snapshot falls back to the customer phone", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db, "cust-1", { phone: " 0722 111 222 " });
+  seedCodOrder(db, "o-cod-old", { shipping: undefined });
+  atelier(db);
+  const detail = await db.run(fulfillment.get, { orderId: "o-cod-old" });
+  assert.equal(detail.recipientPhone, "0722 111 222");
+});
+
+test("confirm stores fields, blocks packing until done, replays and conflicting requestIds", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db);
+  seedCodOrder(db, "o-cod-3");
+  atelier(db, "user_a");
+
+  // Cannot confirm before claiming.
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-3", "req-phone-00000010", "confirmed"),
+    ),
+    /nu este în pregătire/,
+  );
+
+  await db.run(fulfillment.claim, claimArgs("o-cod-3", "c01"));
+  await db.run(fulfillment.setChecked, {
+    requestId: "req-check-cod-00001",
+    orderId: "o-cod-3",
+    productId: "magnet",
+    checked: true,
+  });
+
+  // Packing a COD order before the phone confirmation is rejected.
+  await assert.rejects(
+    db.run(fulfillment.markPacked, {
+      requestId: "req-pack-cod-000001",
+      orderId: "o-cod-3",
+    }),
+    /Confirmă telefonic/,
+  );
+
+  // A different operator cannot record the call.
+  atelier(db, "user_b");
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-3", "req-phone-00000011", "confirmed"),
+    ),
+    /Doar operatorul/,
+  );
+
+  atelier(db, "user_a");
+  const confirmed = await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-3", "req-phone-00000012", "confirmed"),
+  );
+  assert.ok(confirmed.phoneConfirmedAt);
+  assert.equal(confirmed.phoneConfirmedBy, "user_a");
+  let events = db
+    .all("orderEvents")
+    .filter((e) => e.kind === "phone_confirmed");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].actorId, "user_a");
+
+  // Same requestId replayed: no second event.
+  const replayed = await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-3", "req-phone-00000012", "confirmed"),
+  );
+  assert.equal(replayed.phoneConfirmedAt, confirmed.phoneConfirmedAt);
+  assert.equal(
+    db.all("orderEvents").filter((e) => e.kind === "phone_confirmed").length,
+    1,
+  );
+
+  // Same requestId with another outcome conflicts.
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-3", "req-phone-00000012", "no_answer"),
+    ),
+    /alta operațiune/,
+  );
+
+  // Already confirmed: a new confirm or no_answer is rejected.
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-3", "req-phone-00000013", "confirmed"),
+    ),
+    /deja confirmată telefonic/,
+  );
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-3", "req-phone-00000014", "no_answer"),
+    ),
+    /deja confirmată telefonic/,
+  );
+
+  const packed = await db.run(fulfillment.markPacked, {
+    requestId: "req-pack-cod-000002",
+    orderId: "o-cod-3",
+  });
+  assert.equal(packed.fulfillmentStatus, "packed");
+});
+
+test("card orders pack without confirmation and reject recordPhoneCall", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db);
+  seedOrder(db, "o-card-2");
+  await markPaid(db, "o-card-2");
+  atelier(db);
+  await db.run(fulfillment.claim, claimArgs("o-card-2", "001"));
+  await db.run(fulfillment.setChecked, {
+    requestId: "req-check-card-0001",
+    orderId: "o-card-2",
+    productId: "magnet",
+    checked: true,
+  });
+  const packed = await db.run(fulfillment.markPacked, {
+    requestId: "req-pack-card-00001",
+    orderId: "o-card-2",
+  });
+  assert.equal(packed.fulfillmentStatus, "packed");
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-card-2", "req-phone-00000020", "confirmed"),
+    ),
+    /doar comenzilor ramburs/,
+  );
+});
+
+test("withdraw clears confirmation and blocks packing again; no_answer counts", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db);
+  seedCodOrder(db, "o-cod-4");
+  atelier(db);
+  await db.run(fulfillment.claim, claimArgs("o-cod-4", "001"));
+
+  // Two missed calls each record an event.
+  await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-4", "req-phone-00000030", "no_answer"),
+  );
+  await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-4", "req-phone-00000031", "no_answer"),
+  );
+  const detail = await db.run(fulfillment.get, { orderId: "o-cod-4" });
+  assert.equal(detail.phoneNoAnswerCount, 2);
+  assert.equal(
+    db.all("orderEvents").filter((e) => e.kind === "phone_no_answer").length,
+    2,
+  );
+
+  // Cannot withdraw what was never confirmed.
+  await assert.rejects(
+    db.run(
+      fulfillment.recordPhoneCall,
+      phoneCall("o-cod-4", "req-phone-00000032", "withdrawn"),
+    ),
+    /nu este confirmată telefonic/,
+  );
+
+  await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-4", "req-phone-00000033", "confirmed"),
+  );
+  const withdrawn = await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-cod-4", "req-phone-00000034", "withdrawn"),
+  );
+  assert.equal(withdrawn.phoneConfirmedAt, undefined);
+  assert.equal(withdrawn.phoneConfirmedBy, undefined);
+  const unconfirmed = db
+    .all("orderEvents")
+    .filter((e) => e.kind === "phone_unconfirmed");
+  assert.equal(unconfirmed.length, 1);
+  assert.equal(unconfirmed[0].actorId, "user_at");
+
+  await db.run(fulfillment.setChecked, {
+    requestId: "req-check-cod-00002",
+    orderId: "o-cod-4",
+    productId: "magnet",
+    checked: true,
+  });
+  await assert.rejects(
+    db.run(fulfillment.markPacked, {
+      requestId: "req-pack-cod-000003",
+      orderId: "o-cod-4",
+    }),
+    /Confirmă telefonic/,
+  );
+});
+
+const invoiceJobs = (db) =>
+  db
+    .jobs()
+    .filter((job) => getFunctionName(job.fn) === "postPayment:issueCodInvoice");
+
+test("requestInvoice: COD only, after phone confirmation, schedules one Oblio job", async () => {
+  const db = fixture();
+  admin(db);
+  seedCustomer(db);
+  seedCodOrder(db, "o-inv-1");
+  seedOrder(db, "o-inv-card");
+  await markPaid(db, "o-inv-card");
+
+  // Seller and customer roles cannot request an invoice.
+  for (const make of [seller, customer]) {
+    const db2 = fixture();
+    seedCustomer(db2);
+    seedCodOrder(db2, "o-inv-x");
+    make(db2);
+    await assert.rejects(
+      db2.run(
+        fulfillment.requestInvoice,
+        { requestId: "req-inv-denied-001", orderId: "o-inv-x" },
+      ),
+    );
+  }
+
+  // Card orders are invoiced automatically; manual request rejected.
+  await assert.rejects(
+    db.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-card-0001",
+      orderId: "o-inv-card",
+    }),
+    /doar pentru comenzile ramburs/,
+  );
+
+  // No phone confirmation yet → rejected.
+  atelier(db, "user_a");
+  await db.run(fulfillment.claim, claimArgs("o-inv-1", "i01"));
+  await assert.rejects(
+    db.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-nophone-01",
+      orderId: "o-inv-1",
+    }),
+    /Confirmă telefonic/,
+  );
+
+  // Phone confirmation recorded, then a different operator cannot request.
+  atelier(db, "user_a");
+  await db.run(
+    fulfillment.recordPhoneCall,
+    phoneCall("o-inv-1", "req-phone-inv-0001", "confirmed"),
+  );
+  atelier(db, "user_b");
+  await assert.rejects(
+    db.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-other-0001",
+      orderId: "o-inv-1",
+    }),
+    /Doar operatorul/,
+  );
+
+  atelier(db, "user_a");
+  const requested = await db.run(fulfillment.requestInvoice, {
+    requestId: "req-inv-ok-0000001",
+    orderId: "o-inv-1",
+  });
+  assert.equal(requested.invoiceStatus, "issuing");
+  assert.ok(requested.invoiceAttemptAt);
+  assert.equal(
+    db.all("orderEvents").filter((e) => e.kind === "invoice_requested").length,
+    1,
+  );
+  const jobs = invoiceJobs(db);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].args.orderId, "o-inv-1");
+
+  // Replay with the same requestId: no second event or job.
+  await db.run(fulfillment.requestInvoice, {
+    requestId: "req-inv-ok-0000001",
+    orderId: "o-inv-1",
+  });
+  assert.equal(
+    db.all("orderEvents").filter((e) => e.kind === "invoice_requested").length,
+    1,
+  );
+  assert.equal(invoiceJobs(db).length, 1);
+
+  // A fresh issuance in flight blocks a second request.
+  await assert.rejects(
+    db.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-again-0001",
+      orderId: "o-inv-1",
+    }),
+    /deja în curs/,
+  );
+
+  // Admin can request on a stale "issuing" state and on an unassigned order.
+  const db3 = fixture();
+  admin(db3);
+  seedCustomer(db3);
+  seedCodOrder(db3, "o-inv-2", {
+    assignedTo: "user_a",
+    phoneConfirmedAt: Date.now() - 60_000,
+    phoneConfirmedBy: "user_a",
+    invoiceStatus: "issuing",
+    invoiceAttemptAt: Date.now() - 20 * 60 * 1000,
+  });
+  const stale = await db3.run(fulfillment.requestInvoice, {
+    requestId: "req-inv-stale-001",
+    orderId: "o-inv-2",
+  });
+  assert.equal(stale.invoiceStatus, "issuing");
+  assert.equal(invoiceJobs(db3).length, 1);
+
+  // Already issued → rejected.
+  seedCodOrder(db3, "o-inv-3", {
+    phoneConfirmedAt: Date.now(),
+    invoiceId: "FCT-0001",
+    invoiceStatus: "issued",
+  });
+  await assert.rejects(
+    db3.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-done-0001",
+      orderId: "o-inv-3",
+    }),
+    /deja emisă/,
+  );
+
+  // Cancelled COD order → rejected even with a phone confirmation.
+  seedCodOrder(db3, "o-inv-4", {
+    status: "cancelled",
+    phoneConfirmedAt: Date.now(),
+  });
+  await assert.rejects(
+    db3.run(fulfillment.requestInvoice, {
+      requestId: "req-inv-cancel-01",
+      orderId: "o-inv-4",
+    }),
+    /anulată sau returnată/,
+  );
+});

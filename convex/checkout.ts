@@ -108,7 +108,10 @@ export const createCheckoutSession = action({
 
     // 1. Upsert customer in Convex (identity comes from auth, never the client)
     const identity = await ctx.auth.getUserIdentity();
-    const customerId: Id<'customers'> = await ctx.runMutation(
+    const { customerId, canEditProfile }: {
+      customerId: Id<'customers'>;
+      canEditProfile: boolean;
+    } = await ctx.runMutation(
       internal.customers.upsertCustomer,
       {
         callerId: identity?.subject,
@@ -191,7 +194,7 @@ export const createCheckoutSession = action({
         stripeCustomerId,
       });
     }
-    if (canUpdateStripeCustomer && stripeCustomerId) {
+    if (canUpdateStripeCustomer && canEditProfile && stripeCustomerId) {
       await stripe.customers.update(stripeCustomerId, { phone });
     }
 

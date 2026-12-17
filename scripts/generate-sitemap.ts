@@ -39,7 +39,7 @@ export const writeSearchFiles = async (variables: EnvironmentVariables, outputDi
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locations}\n</urlset>\n`);
   await writeFile(path.join(outputDirectory, 'robots.txt'), environment.name === 'test'
     ? 'User-agent: *\nDisallow: /\n'
-    : `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /pos\nDisallow: /cart\nDisallow: /checkout\nDisallow: /shipping\nDisallow: /my-orders\nDisallow: /login\nDisallow: /thank-you\nSitemap: ${environment.siteUrl}/sitemap.xml\n`);
+    : `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /pos\nDisallow: /cart\nDisallow: /checkout\nDisallow: /shipping\nDisallow: /my-orders\nDisallow: /login\nDisallow: /thank-you\nDisallow: /order/\nSitemap: ${environment.siteUrl}/sitemap.xml\n`);
 
   const locale = JSON.parse(
     await readFile(path.resolve('src/i18n/locales/ro.json'), 'utf8'),

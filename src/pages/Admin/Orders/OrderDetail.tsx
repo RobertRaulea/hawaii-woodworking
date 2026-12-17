@@ -30,6 +30,10 @@ import {
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { OrderInventoryReview } from './OrderInventoryReview';
+import { OrderFollowUp } from './OrderFollowUp';
+import { StripePaymentLink } from '../../../components/StripePaymentLink/StripePaymentLink';
+import { buildStripePaymentUrl } from '../../../utils/stripeDashboard.utils';
+import { getAppEnvironment } from '../../../utils/environment.utils';
 import type { OrderAdminEvent } from '../../../types/orders.types';
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -70,6 +74,12 @@ const EVENT_LABELS: Record<OrderAdminEvent['kind'], string> = {
  cancelled: 'Anulată',
  return_requested: 'Retur cerut',
  returned: 'Returnată',
+ invoice_resolved: 'Factură rezolvată',
+ invoice_requested: 'Emitere factură solicitată',
+ refund_confirmed: 'Rambursare confirmată',
+ phone_confirmed: 'Confirmat telefonic',
+ phone_no_answer: 'Clientul nu răspunde',
+ phone_unconfirmed: 'Confirmare telefonică retrasă',
 };
 
 const formatDate = (timestamp: number): string =>
@@ -147,6 +157,24 @@ export const OrderDetail: React.FC = () => {
  order.fulfillmentState === 'preparing' ||
  order.fulfillmentState === 'packed';
  const manualRefund = order.refundStatus === 'manual_required';
+ const invoiceDone =
+ order.invoiceId !== undefined ||
+ order.invoiceStatus === 'issued' ||
+ order.invoiceStatus === 'simulated';
+ const invoiceIssuingFresh =
+ order.invoiceStatus === 'issuing' &&
+ order.invoiceAttemptAt !== undefined &&
+ Date.now() - order.invoiceAttemptAt <= 15 * 60 * 1000;
+ const canRequestInvoice =
+ order.paymentMethod === 'cod' &&
+ order.phoneConfirmedAt !== undefined &&
+ !invoiceDone &&
+ order.status !== 'cancelled' &&
+ order.status !== 'returned';
+ const stripePaymentUrl =
+ order.paymentMethod !== 'cod' && order.paymentStatus === 'paid'
+ ? buildStripePaymentUrl(order.stripePaymentIntentId, getAppEnvironment())
+ : null;
  // Same rule as the backend: only money actually collected is refunded.
  const refundInfo =
  order.paymentMethod === 'cod'
@@ -245,6 +273,13 @@ export const OrderDetail: React.FC = () => {
  </Alert>
  ) : null}
 
+ <OrderFollowUp
+ order={order}
+ controller={controller}
+ canAct={canAct}
+ userLabel={userLabel}
+ />
+
  {order.customer ? (
  <Card className="rounded-lg">
  <CardContent className="p-5">
@@ -285,6 +320,29 @@ export const OrderDetail: React.FC = () => {
  </p>
  </div>
  ) : null}
+ <div>
+ <p className="text-sm font-medium text-muted-foreground">Telefon</p>
+ {order.recipientPhone ? (
+ <a
+ href={`tel:${order.recipientPhone.replace(/[^\d+]/g, '')}`}
+ aria-label="Sună clientul"
+ className="text-sm font-medium text-amber-700 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+ >
+ {order.recipientPhone}
+ </a>
+ ) : (
+ <p className="text-sm text-muted-foreground">Telefon lipsă</p>
+ )}
+ {order.paymentMethod === 'cod' &&
+ (order.phoneConfirmedAt ||
+ (cancellable && order.fulfillmentStatus !== 'packed')) ? (
+ <p className="mt-1 text-sm text-foreground">
+ {order.phoneConfirmedAt
+ ? `Confirmat telefonic de ${order.phoneConfirmedBy ? userLabel(order.phoneConfirmedBy) : 'operator'}, ${formatDate(order.phoneConfirmedAt)}`
+ : 'De confirmat telefonic'}
+ </p>
+ ) : null}
+ </div>
  {order.customer.billingAddress ? (
  <div>
  <p className="text-sm font-medium text-muted-foreground">
@@ -525,6 +583,32 @@ export const OrderDetail: React.FC = () => {
  </a>
  </Button>
  ) : null}
+ {canRequestInvoice ? (
+ <Button
+ type="button"
+ variant="outline"
+ disabled={!canAct || invoiceIssuingFresh}
+ onClick={() =>
+ void controller.start({
+ kind: 'invoice_requested',
+ orderId: order._id,
+ })
+ }
+ className="rounded-lg"
+ >
+ {invoiceIssuingFresh
+ ? 'Se emite factura…'
+ : order.invoiceStatus === 'failed'
+ ? 'Reîncearcă emiterea facturii'
+ : 'Emite factura'}
+ </Button>
+ ) : null}
+ {canRequestInvoice && order.invoiceStatus === 'failed' ? (
+ <p className="w-full text-xs text-muted-foreground">
+ Emiterea anterioară a eșuat: verifică în Oblio înainte de a reîncerca,
+ pentru a evita o factură duplicată.
+ </p>
+ ) : null}
  </div>
  </CardContent>
  </Card>
@@ -674,7 +758,14 @@ export const OrderDetail: React.FC = () => {
  className="space-y-4"
  >
  <Alert variant="info">
- <AlertDescription>{refundInfo}</AlertDescription>
+ <AlertDescription>
+ <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
+ <span>{refundInfo}</span>
+ {stripePaymentUrl ? (
+ <StripePaymentLink url={stripePaymentUrl} />
+ ) : null}
+ </div>
+ </AlertDescription>
  </Alert>
  <div>
  <Label htmlFor="return-reason">Motivul returului (obligatoriu)</Label>

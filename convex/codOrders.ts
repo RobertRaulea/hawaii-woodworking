@@ -12,6 +12,7 @@ import { computeOrderTotals, codAllowed } from "../shared/shipping";
 import { loadShippingSettings } from "./shipping";
 import { saveCustomer } from "./customers";
 import { applyOrderStock } from "./orders";
+import { newOrderAccessToken } from "./lib/orderAccess.utils";
 
 const addressValidator = v.object({
   street: v.string(),
@@ -99,7 +100,7 @@ export const placeCodOrder = mutation({
     );
 
     const identity = await ctx.auth.getUserIdentity();
-    const customerId = await saveCustomer(
+    const { customerId } = await saveCustomer(
       ctx,
       { ...customer, phone },
       identity?.subject,
@@ -126,6 +127,7 @@ export const placeCodOrder = mutation({
       status: "pending",
       inventoryStatus: "pending",
       stripeSessionId: orderKey,
+      accessToken: newOrderAccessToken(),
       shipping: {
         firstName: customer.firstName,
         lastName: customer.lastName,

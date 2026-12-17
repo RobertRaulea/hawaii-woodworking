@@ -4,7 +4,7 @@ import { useMutation } from 'convex/react';
 import { useForm, Controller } from 'react-hook-form';
 import type { Control, Path, RegisterOptions } from 'react-hook-form';
 import { useNavigate, Link } from 'react-router-dom';
-import { useAuth, useSignUp, useUser } from '@clerk/clerk-react';
+import { useAuth, useSignIn, useSignUp, useUser } from '@clerk/clerk-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../../convex/_generated/api';
 import { useShipping } from '../../context/ShippingContext';
@@ -22,6 +22,8 @@ import { Input } from '@/components/ui/input';
 import { FieldError, FieldLabel } from '@/components/ui/field';
 import { OptionSelect } from '../../components/OptionSelect';
 import { CartStockNotice } from '../../components/CartStockNotice';
+
+const EMAIL_PATTERN = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
 
 const COUNTRIES = [
  'România',
@@ -220,14 +222,20 @@ export const Shipping: React.FC = () => {
  const { isSignedIn } = useAuth();
  const { user, isLoaded: isUserLoaded } = useUser();
  const { signUp, isLoaded: isSignUpLoaded, setActive } = useSignUp();
+ const { signIn, isLoaded: isSignInLoaded } = useSignIn();
  const upsertCustomerFromShipping = useMutation(api.customers.upsertFromShipping);
+ const checkEmailAccount = useMutation(api.customers.checkEmailAccount);
  const hasPreFilled = useRef(false);
+ const accountLookupCache = useRef(new Map<string, boolean>());
 
  const [submitting, setSubmitting] = useState(false);
+ const [sendingCode, setSendingCode] = useState(false);
  const [showVerification, setShowVerification] = useState(false);
+ const [verificationMode, setVerificationMode] = useState<'signUp' | 'signIn'>('signUp');
  const [verificationCode, setVerificationCode] = useState('');
  const [verificationError, setVerificationError] = useState('');
  const [pendingFormData, setPendingFormData] = useState<ShippingFormData | null>(null);
+ const [accountEmail, setAccountEmail] = useState<string | null>(null);
 
  const {
  register,
@@ -239,6 +247,7 @@ export const Shipping: React.FC = () => {
  clearErrors,
  setError,
  trigger,
+ getValues,
  formState: { errors, isDirty },
  } = useForm<ShippingFormData>({
  defaultValues: shippingData ?? EMPTY_DEFAULTS,
@@ -301,6 +310,7 @@ export const Shipping: React.FC = () => {
  reset,
  ]);
 
+ const emailValue = watch('email');
  const sameAsShipping = watch('sameAsShipping');
  const createAccount = watch('createAccount');
  const shippingCounty = watch('shippingAddress.county');
@@ -360,6 +370,43 @@ export const Shipping: React.FC = () => {
  };
  };
 
+ // True = the email owns a Clerk-linked customer; null = lookup failed, so
+ // fall back to today's behavior (the backend still blocks at checkout).
+ const lookupAccount = async (email: string): Promise<boolean | null> => {
+ const normalized = email.trim().toLowerCase();
+ if (!normalized) return false;
+ const cached = accountLookupCache.current.get(normalized);
+ if (cached !== undefined) return cached;
+ try {
+ const result = await checkEmailAccount({ email: normalized });
+ accountLookupCache.current.set(normalized, result.hasAccount);
+ return result.hasAccount;
+ } catch (error) {
+ console.error('Email account lookup failed:', error);
+ return null;
+ }
+ };
+
+ const flagAccountEmail = (email: string) => {
+ setAccountEmail(email.trim().toLowerCase());
+ setError('email', {
+ type: 'account',
+ message: 'Emailul aparține unui cont. Autentifică-te sau verifică cu cod.',
+ });
+ };
+
+ const checkEmailOnBlur = async () => {
+ const isValid = await trigger('email');
+ if (!isValid) return;
+ if (isSignedIn) return;
+ const value = getValues('email');
+ if (!EMAIL_PATTERN.test(value.trim())) return;
+ const hasAccount = await lookupAccount(value);
+ if (hasAccount) {
+ flagAccountEmail(value);
+ }
+ };
+
  const persistCustomerFromShipping = async (
  data: ShippingFormData
  ) => {
@@ -411,6 +458,7 @@ export const Shipping: React.FC = () => {
 
  await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
  setPendingFormData(data);
+ setVerificationMode('signUp');
  setVerificationCode('');
  setVerificationError('');
  setShowVerification(true);
@@ -421,9 +469,7 @@ export const Shipping: React.FC = () => {
  const firstError = clerkError.errors?.[0];
 
  if (firstError?.code === 'form_identifier_exists') {
- setError('email', {
- message: 'Există deja un cont cu acest email. Conectează-te sau debifează crearea contului.',
- });
+ flagAccountEmail(data.email);
  } else {
  setError('email', {
  message:
@@ -434,8 +480,67 @@ export const Shipping: React.FC = () => {
  }
  };
 
+ const handleSendCode = async () => {
+ if (isSignedIn || accountEmail === null) return;
+ if (!isSignInLoaded || !signIn) {
+ setError('email', {
+ message: 'Serviciul de conturi nu este încă pregătit. Reîncearcă în câteva secunde.',
+ });
+ return;
+ }
+
+ setSendingCode(true);
+ try {
+ const attempt = await signIn.create({ identifier: accountEmail });
+ const emailCodeFactor = attempt.supportedFirstFactors?.find(
+ (factor) => factor.strategy === 'email_code',
+ );
+ const emailAddressId =
+ emailCodeFactor && 'emailAddressId' in emailCodeFactor
+ ? emailCodeFactor.emailAddressId
+ : undefined;
+ if (!emailAddressId) {
+ setError('email', {
+ type: 'account',
+ message:
+ 'Autentificarea cu cod nu este disponibilă. Conectează-te cu parola din pagina de autentificare.',
+ });
+ return;
+ }
+
+ await signIn.prepareFirstFactor({
+ strategy: 'email_code',
+ emailAddressId,
+ });
+ setPendingFormData(prepareFormData(getValues()));
+ setVerificationMode('signIn');
+ setVerificationCode('');
+ setVerificationError('');
+ setShowVerification(true);
+ } catch (error: unknown) {
+ const clerkError = error as {
+ errors?: Array<{ code?: string; message?: string; longMessage?: string }>;
+ };
+ setError('email', {
+ type: 'account',
+ message:
+ clerkError.errors?.[0]?.longMessage ??
+ clerkError.errors?.[0]?.message ??
+ 'Nu am putut trimite codul. Încearcă din nou.',
+ });
+ } finally {
+ setSendingCode(false);
+ }
+ };
+
  const handleVerifyCode = async () => {
- if (!isSignUpLoaded || !signUp || !pendingFormData) {
+ if (!pendingFormData) {
+ return;
+ }
+ if (verificationMode === 'signUp' && (!isSignUpLoaded || !signUp)) {
+ return;
+ }
+ if (verificationMode === 'signIn' && (!isSignInLoaded || !signIn)) {
  return;
  }
 
@@ -443,6 +548,28 @@ export const Shipping: React.FC = () => {
  setVerificationError('');
 
  try {
+ if (verificationMode === 'signIn' && signIn) {
+ const result = await signIn.attemptFirstFactor({
+ strategy: 'email_code',
+ code: verificationCode.trim(),
+ });
+
+ if (result.status !== 'complete' || !result.createdSessionId) {
+ setVerificationError('Verificarea nu a fost finalizată. Încearcă din nou.');
+ return;
+ }
+ if (!setActive) {
+ throw new Error('Sesiunea nu a putut fi activată. Conectează-te pentru a continua.');
+ }
+ await setActive({ session: result.createdSessionId });
+ setShowVerification(false);
+ proceedToCheckout(pendingFormData);
+ return;
+ }
+
+ if (!signUp) {
+ return;
+ }
  const result = await signUp.attemptEmailAddressVerification({
  code: verificationCode.trim(),
  });
@@ -492,6 +619,14 @@ export const Shipping: React.FC = () => {
  const preparedData = prepareFormData(data);
 
  try {
+ if (!isSignedIn) {
+ const hasAccount = await lookupAccount(preparedData.email);
+ if (hasAccount) {
+ flagAccountEmail(preparedData.email);
+ return;
+ }
+ }
+
  if (preparedData.createAccount && !isSignedIn) {
  await handleCreateAccount(preparedData);
  return;
@@ -513,7 +648,9 @@ export const Shipping: React.FC = () => {
  <h2 className="font-serif text-xl font-medium text-foreground mb-2">Verifică adresa de email</h2>
  <p className="text-sm text-muted-foreground mb-6">
  Am trimis un cod de verificare la <strong>{pendingFormData?.email}</strong>.
- Introdu codul pentru a crea contul și a continua.
+ {verificationMode === 'signIn'
+ ? ' Introdu codul pentru a te autentifica și a continua comanda.'
+ : ' Introdu codul pentru a crea contul și a continua.'}
  </p>
 
  <Input
@@ -546,6 +683,7 @@ export const Shipping: React.FC = () => {
  variant="ghost"
  onClick={() => {
  setShowVerification(false);
+ setVerificationMode('signUp');
  setVerificationCode('');
  setVerificationError('');
  setPendingFormData(null);
@@ -583,6 +721,7 @@ export const Shipping: React.FC = () => {
  Contact
  </h2>
  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+ <div>
  <InputField
  label="Email"
  id="email"
@@ -596,14 +735,32 @@ export const Shipping: React.FC = () => {
  registration={register('email', {
  required: 'Adresa de email este obligatorie',
  pattern: {
- value: /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i,
+ value: EMAIL_PATTERN,
  message: 'Adresa de email nu este validă',
  },
+ onChange: () => {
+ if (errors.email?.type === 'account') {
+ clearErrors('email');
+ }
+ setAccountEmail(null);
+ },
  onBlur: () => {
- void trigger('email');
+ void checkEmailOnBlur();
  },
  })}
  />
+ {!isSignedIn && accountEmail !== null && emailValue.trim().toLowerCase() === accountEmail && (
+ <Button
+ type="button"
+ variant="outline"
+ onClick={handleSendCode}
+ disabled={sendingCode}
+ className="mt-2 h-auto w-full rounded-md border-stone-900 px-4 py-2 text-sm font-medium text-foreground transition-all duration-200 hover:bg-stone-900 hover:text-white dark:border-stone-400 dark:hover:bg-stone-50 dark:hover:text-stone-900 disabled:opacity-50"
+ >
+ {sendingCode ? 'Se trimite codul...' : 'Trimite cod'}
+ </Button>
+ )}
+ </div>
  <InputField
  label="Telefon"
  id="phone"

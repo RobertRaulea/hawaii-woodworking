@@ -53,6 +53,7 @@ test('all detail, unknown and transactional URLs lose ids, query strings and fra
     ['/thank-you?session_id=cs_secret#password', '/thank-you'],
     ['/product/secret-product-id', '/product/:productId'],
     ['/my-orders/order-secret', '/my-orders/:id'],
+    ['/order/guest-token-secret', '/order/:token'],
     ['/admin/customers/private-id', '/admin/customers/:id'],
     ['/admin/inventory', '/admin/inventory'],
     ['/unknown/buyer@example.invalid', '/not-found'],

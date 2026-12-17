@@ -371,6 +371,11 @@ export const FulfillmentQueue: React.FC = () => {
  RAMBURS
  </Badge>
  ) : null}
+ {order.needsPhoneConfirmation ? (
+ <Badge variant="warning" className="px-2.5 py-0.5 text-xs font-medium">
+ De confirmat telefonic
+ </Badge>
+ ) : null}
  {order.assignedTo ? (
  <AssigneeChip
  userId={order.assignedTo}

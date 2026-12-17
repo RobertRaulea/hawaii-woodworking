@@ -428,13 +428,13 @@ test('customer linking follows the verified caller, not client ids', async () =>
   assert.equal(db.all('customers')[0].firstName, 'Prenume');
   assert.equal(db.all('customers')[0].clerkUserId, 'user_a');
 
-  // An unverified email never links an unlinked record.
+  // An unverified email never links an unlinked record and cannot modify it.
   db = fixture();
   seedCustomer(db, 'cust-b', { email: 'b@exemplu.ro' });
   db.identity({ subject: 'user_b', email: 'b@exemplu.ro', emailVerified: false });
   await db.run(customers.upsertFromShipping, shippingProfile('b@exemplu.ro'));
   assert.equal(db.all('customers')[0].clerkUserId, undefined);
-  assert.equal(db.all('customers')[0].firstName, 'Ion');
+  assert.equal(db.all('customers')[0].firstName, 'Prenume');
 
   // A verified matching email links the record.
   db.identity({ subject: 'user_b', email: 'B@exemplu.ro', emailVerified: true });

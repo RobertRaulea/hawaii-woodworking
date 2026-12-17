@@ -55,6 +55,7 @@ mock.module('@clerk/clerk-react', {
     useAuth: () => ({ isSignedIn: false }),
     useUser: () => ({ isLoaded: true, isSignedIn: false, user: null }),
     useSignUp: () => ({ isLoaded: true, signUp: null, setActive: async () => {} }),
+  useSignIn: () => ({ isLoaded: true, signIn: null, setActive: async () => {} }),
     SignIn: ({ appearance }: AppearanceProps) => (
       <div data-testid="signin-root" className={appearance.elements.rootBox}>
         <div data-testid="signin-card" className={appearance.elements.card}>

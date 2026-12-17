@@ -73,6 +73,14 @@ const invoke = (
  orderId: request.orderId,
  note: request.note,
  });
+ case 'phone_confirmed':
+ case 'phone_no_answer':
+ case 'phone_unconfirmed':
+ return convex.mutation(api.fulfillment.recordPhoneCall, {
+ requestId: request.requestId,
+ orderId: request.orderId,
+ outcome: request.outcome,
+ });
  case 'packed':
  return convex.mutation(api.fulfillment.markPacked, {
  requestId: request.requestId,
@@ -102,6 +110,26 @@ const invoke = (
  orderId: request.orderId,
  reason: request.reason,
  restock: request.restock,
+ });
+ case 'invoice_resolved':
+ return convex.mutation(api.orders.confirmInvoiceResolution, {
+ requestId: request.requestId,
+ orderId: request.orderId,
+ kind: request.resolution,
+ ...(request.stornoReference
+ ? { stornoReference: request.stornoReference }
+ : {}),
+ });
+ case 'refund_confirmed':
+ return convex.mutation(api.orders.confirmRefund, {
+ requestId: request.requestId,
+ orderId: request.orderId,
+ ...(request.reference ? { reference: request.reference } : {}),
+ });
+ case 'invoice_requested':
+ return convex.mutation(api.fulfillment.requestInvoice, {
+ requestId: request.requestId,
+ orderId: request.orderId,
  });
  }
 };

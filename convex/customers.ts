@@ -55,7 +55,7 @@ export const saveCustomer = async (
   args: CustomerProfile,
   callerId: string | undefined,
   callerEmail: string | undefined,
-): Promise<Id<"customers">> => {
+): Promise<{ customerId: Id<"customers">; canEditProfile: boolean }> => {
   // Both public entry points funnel here; cap per-email writes so the
   // guest path can't be scripted into customer/order/Stripe spam.
   await enforceRateLimit(
@@ -76,10 +76,20 @@ export const saveCustomer = async (
     .first();
 
   if (existing) {
-    if (existing.clerkUserId && existing.clerkUserId !== callerId) {
+    // A verified owner of this email reclaims a row left linked to another
+    // account by older linking code; Clerk keeps verified emails unique.
+    if (existing.clerkUserId && existing.clerkUserId !== callerId && !linkId) {
       throw new ConvexError(
         "Adresa de email aparține unui cont existent. Autentifică-te cu acel cont.",
       );
+    }
+    // An unverified caller (guest, or a verified email that does not match)
+    // must not rewrite an existing profile: the order only links to the row.
+    const trusted =
+      Boolean(linkId) ||
+      (existing.clerkUserId !== undefined && existing.clerkUserId === callerId);
+    if (!trusted) {
+      return { customerId: existing._id, canEditProfile: false };
     }
     await ctx.db.patch(existing._id, {
       firstName: args.firstName,
@@ -96,10 +106,10 @@ export const saveCustomer = async (
       isRegistered: Boolean(callerId) || existing.isRegistered,
       ...(linkId ? { clerkUserId: linkId } : {}),
     });
-    return existing._id;
+    return { customerId: existing._id, canEditProfile: true };
   }
 
-  return await ctx.db.insert("customers", {
+  const customerId = await ctx.db.insert("customers", {
     clerkUserId: linkId,
     isRegistered: Boolean(callerId),
     email: args.email,
@@ -112,6 +122,7 @@ export const saveCustomer = async (
     newsletterConsentAt: args.newsletter ? Date.now() : undefined,
     createdAt: Date.now(),
   });
+  return { customerId, canEditProfile: true };
 };
 
 export const upsertCustomer = internalMutation({
@@ -129,6 +140,28 @@ export const upsertCustomer = internalMutation({
   },
   handler: async (ctx, args) =>
     saveCustomer(ctx, args, args.callerId, args.callerEmail),
+});
+
+/**
+ * Guest checkout probe: tells the shipping form whether an email already
+ * belongs to a Clerk-linked customer. Returns a boolean only — the same
+ * condition saveCustomer blocks on — and leaks nothing else (no name, id,
+ * or account data). Rate-limited per email and globally because Convex
+ * mutations never see the client IP.
+ */
+export const checkEmailAccount = mutation({
+  args: { email: v.string() },
+  handler: async (ctx, { email }) => {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || normalized.length > 254) return { hasAccount: false };
+    await enforceRateLimit(ctx, "email-check:global", 60, 60 * 1000);
+    await enforceRateLimit(ctx, `email-check:${normalized}`, 10, 60 * 60 * 1000);
+    const existing = await ctx.db
+      .query("customers")
+      .withIndex("by_email", (q) => q.eq("email", normalized))
+      .first();
+    return { hasAccount: Boolean(existing?.clerkUserId) };
+  },
 });
 
 export const upsertFromShipping = mutation({
@@ -149,7 +182,8 @@ export const upsertFromShipping = mutation({
       identity && identity.emailVerified === true
         ? (identity.email as string | undefined)
         : undefined;
-    return saveCustomer(ctx, args, callerId, callerEmail);
+    const { customerId } = await saveCustomer(ctx, args, callerId, callerEmail);
+    return customerId;
   },
 });
 
